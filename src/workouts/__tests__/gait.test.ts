@@ -10,7 +10,7 @@ import {
   type CadenceTrend,
   type GaitInput,
 } from '../gait';
-import { accumulate, acsm, energyCost, metabolicCost, newWorkout, type Totals } from '../model';
+import { accumulate, netWatts, newWorkout, type Totals } from '../model';
 
 const sample = (at: number, cadenceSpm: number | null | undefined, speedKmh = 6.5): TreadmillSample => ({
   at,
@@ -48,13 +48,17 @@ it('andar ou correr sai da cadência com histerese de 135 a 145 passos/min', () 
 });
 
 it('as kcal usam a equação do passo medido, na mesma velocidade, e sem cadência a regra por velocidade', () => {
-  // 6,5 km/h a 1%: correndo são 7,47 METs, andando 4,64.
-  expect(energyCost(6.5, 1, true)).toBeCloseTo(acsm(6.5, 1, true), 9);
-  expect(energyCost(6.5, 1, false)).toBeCloseTo(acsm(6.5, 1, false), 9);
-  expect(energyCost(6.5, 1)).toBe(metabolicCost(6.5, 1));
-  // Quem trota a 5,6 km/h gasta como quem corre; sem cadência, o trecho interpolado de antes.
-  expect(energyCost(5.6, 0, true)).toBeCloseTo(acsm(5.6, 0, true), 9);
-  expect(energyCost(5.6, 0)).toBeCloseTo(5.1, 1);
+  // 6,5 km/h a 1%: correndo, 0,209 × 108,33 m/min × 0,34867 = 7,8944 W/kg acima do repouso; andando (LCDA), 5,9734.
+  const RUN = 7.8944;
+  const WALK = 5.9734;
+  expect(netWatts(6.5, 1, true)).toBeCloseTo(RUN, 4);
+  expect(netWatts(6.5, 1, false)).toBeCloseTo(WALK, 4);
+  // Sem cadência, de 6 km/h em diante é corrida.
+  expect(netWatts(6.5, 1)).toBeCloseTo(RUN, 4);
+  // Quem trota a 5,6 km/h gasta como quem corre (0,2 × 93,33 × 0,34867 = 6,5084); sem cadência, a metade do
+  // caminho entre a LCDA a 5,2 km/h (3,5685) e a corrida a 6 km/h (6,9733): 5,2709.
+  expect(netWatts(5.6, 0, true)).toBeCloseTo(6.5084, 4);
+  expect(netWatts(5.6, 0)).toBeCloseTo(5.2709, 4);
   // Dez minutos a 6,5 km/h, com a cadência passando por 140: a histerese não troca a equação a cada segundo.
   const run = (cadences: number[]) => {
     let totals: Totals = newWorkout({ age: 40, weightKg: 80, heightCm: 178 }, 'ble', null).totals;
@@ -66,15 +70,16 @@ it('as kcal usam a equação do passo medido, na mesma velocidade, e sem cadênc
       totals = accumulate(totals, s, previous, { running });
       previous = s;
     });
-    return totals.metMs! / (totals.movingMs || 1);
+    // J/kg por segundo em movimento: o gasto médio em W/kg.
+    return (totals.netJoules! * 1000) / (totals.movingMs || 1);
   };
   const seconds = (spm: number, n: number) => Array.from({ length: n }, () => spm);
-  expect(run(seconds(160, 601))).toBeCloseTo(acsm(6.5, 1, true), 6);
-  expect(run(seconds(125, 601))).toBeCloseTo(acsm(6.5, 1, false), 6);
+  expect(run(seconds(160, 601))).toBeCloseTo(RUN, 4);
+  expect(run(seconds(125, 601))).toBeCloseTo(WALK, 4);
   // Começa correndo e cai para 140: segue correndo. Abaixo de 135 passa a andar, e volta a 140 andando.
-  expect(run([...seconds(150, 1), ...seconds(140, 600)])).toBeCloseTo(acsm(6.5, 1, true), 6);
+  expect(run([...seconds(150, 1), ...seconds(140, 600)])).toBeCloseTo(RUN, 4);
   const mixed = run([...seconds(150, 1), ...seconds(134, 300), ...seconds(140, 300)]);
-  expect(mixed).toBeCloseTo(acsm(6.5, 1, false), 6);
+  expect(mixed).toBeCloseTo(WALK, 4);
 });
 
 describe('fora da lona', () => {

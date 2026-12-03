@@ -101,15 +101,15 @@ modelo não envia. A referência completa dos campos e das escalas está em
 
 ## Treinos guiados
 
-Na primeira abertura, informe idade, peso e altura em **Meu perfil**. Para habilitar a IA, salve sua chave pessoal da DeepSeek nesse mesmo local. A chave fica no armazenamento seguro do sistema. O perfil e os registros de treino ficam no banco SQLite do aparelho. O texto de privacidade dessa tela diz o que sai do celular: para a IA, a idade e o resumo dos treinos e, durante o treino guiado, BPM, velocidade, inclinação e cadência recentes; para a cinta, quando ela é uma XOSS X2 Pro, peso, altura, idade e FC máxima. O cartão **Frequência cardíaca** diz se o repouso em uso foi medido parado ou andando.
+Na primeira abertura, informe idade, peso e altura em **Meu perfil**. O campo **Sexo** é opcional e serve só para a nota de condição aeróbica (veja [Condição aeróbica e peso](#condição-aeróbica-e-peso)). Para habilitar a IA, salve sua chave pessoal da DeepSeek nesse mesmo local. A chave fica no armazenamento seguro do sistema. O perfil e os registros de treino ficam no banco SQLite do aparelho. O texto de privacidade dessa tela diz o que sai do celular: para a IA, a idade e o resumo dos treinos e, durante o treino guiado, BPM, velocidade, inclinação e cadência recentes; para a cinta, quando ela é uma XOSS X2 Pro, peso, altura, idade e FC máxima. O cartão **Frequência cardíaca** diz se o repouso em uso foi medido parado ou andando.
 
-Toque em **Treino do dia** antes ou depois de conectar a esteira. A tela abre na sessão sugerida para hoje (veja [Sessões e sugestão do dia](#sessões-e-sugestão-do-dia)), diz por que é ela e deixa escolher outra. Logo abaixo do cartão principal fica o cartão **Repouso e prontidão**: o repouso de hoje e como foi medido (o medido parado, se houver; senão, o do 1º minuto andando), o estado da prontidão do dia (veja [Prontidão do dia](#prontidão-do-dia)) e, com a cinta lendo, a esteira conectada e a lona parada, o andamento da medida em curso (**Medindo parado · 34 de 60 s**). Com a bateria da cinta abaixo de 15%, a tela avisa no alto. A IA define a velocidade e a inclinação de partida dos blocos de esforço a partir das sessões válidas recentes (3 minutos ou mais em movimento), e o plano gerado fica salvo no celular para aquele dia. Revise as etapas e toque em **Iniciar treino guiado**. Os avisos de ajuste e medição abrem na parte inferior da tela e tocam três bipes. A esteira confirma os alvos pela telemetria. Para o sensor, o app aguarda 6 leituras novas de BPM, cerca de 10 segundos. Um toque fora do aviso o recolhe, e **Ver aviso**, no painel, o reabre.
+Toque em **Treino do dia** antes ou depois de conectar a esteira. A tela abre na sessão sugerida para hoje (veja [Sessões e sugestão do dia](#sessões-e-sugestão-do-dia)), diz por que é ela e deixa escolher outra. Logo abaixo do cartão principal fica o cartão **Repouso e prontidão**: o repouso de hoje e como foi medido (o medido parado, se houver; senão, o do 1º minuto andando), o estado da prontidão do dia (veja [Prontidão do dia](#prontidão-do-dia)) e, com a cinta lendo, a esteira conectada e a lona parada, o andamento da medida em curso (**Medindo parado · 34 de 60 s**). Com a bateria da cinta abaixo de 15%, a tela avisa no alto. A IA define a velocidade e a inclinação de partida dos blocos de esforço a partir das sessões válidas recentes (3 minutos ou mais em movimento), e o plano gerado fica salvo no celular para aquele dia. Só uma idade nova no perfil descarta esse plano: registrar o peso ou mudar o sexo não. Revise as etapas e toque em **Iniciar treino guiado**. Os avisos de ajuste e medição abrem na parte inferior da tela e tocam três bipes. A esteira confirma os alvos pela telemetria. Para o sensor, o app aguarda 6 leituras novas de BPM, cerca de 10 segundos. Um toque fora do aviso o recolhe, e **Ver aviso**, no painel, o reabre.
 
 Ajuste a velocidade e a inclinação pelo painel. O tempo do guia acompanha o movimento medido da lona.
 
-O registro livre começa quando a lona anda. A conclusão do guia, uma parada informada pelo console ou a desconexão encerram a sessão. Ao encerrar, o painel mostra as kcal estimadas da sessão (veja abaixo). Em **Evolução**, consulte as avaliações e as kcal por data, ou tente a avaliação de novo se a internet falhar. Cada treino traz ali também como o repouso foi medido (**repouso 62** parado, **1º minuto 86** andando), a cadência média quando houve (sem os segundos fora da lona) e, se a trilha foi completada pelo FIT da cinta, quantos segundos vieram dele (**340 s recuperados da cinta**). Cada registro pode ser apagado ali, em **Apagar registro**. As sessões da esteira simulada não ficam guardadas: o app as descarta quando é aberto de novo.
+O registro livre começa quando a lona anda. A conclusão do guia, uma parada informada pelo console ou a desconexão encerram a sessão. Ao encerrar, o painel mostra as kcal estimadas da sessão (veja abaixo). Em **Evolução**, o seletor do topo (**7 dias**, o padrão, **1 mês**, **2 meses** ou **3 meses**) escolhe o período dos gráficos de **Condição aeróbica** e de **Peso** (veja [Condição aeróbica e peso](#condição-aeróbica-e-peso)). Abaixo deles, consulte as avaliações e as kcal por data, ou tente a avaliação de novo se a internet falhar. Cada treino traz ali também como o repouso foi medido (**repouso 62** parado, **1º minuto 86** andando), a cadência média quando houve (sem os segundos fora da lona), se a trilha foi completada pelo FIT da cinta, quantos segundos vieram dele (**340 s recuperados da cinta**) e, quando o treino deu estimativa, a condição dele (**condição 20 (VO₂máx 29,9)**, com **≈** antes do número quando é aproximada). Cada registro pode ser apagado ali, em **Apagar registro**. As sessões da esteira simulada não ficam guardadas: o app as descarta quando é aberto de novo.
 
-Para começar do zero, **Meu perfil → Apagar perfil e treinos** remove perfil, histórico, medidas de prontidão, plano do dia e diário da IA. A chave da DeepSeek e a cinta pareada continuam salvas.
+Para começar do zero, **Meu perfil → Apagar perfil e treinos** remove perfil, registro de peso, histórico, medidas de prontidão, plano do dia e diário da IA. A chave da DeepSeek e a cinta pareada continuam salvas.
 
 ### Sessões e sugestão do dia
 
@@ -240,9 +240,67 @@ A faixa de BPM de cada sessão são os percentuais do plano semanal aplicados a 
 
 ### Calorias estimadas
 
-O painel da esteira calcula as kcal com um peso padrão quando não dá para informar o seu. O app refaz a conta com o peso do perfil: a cada segundo em movimento, o custo metabólico da carga medida (velocidade e inclinação, pelas mesmas equações do ACSM, com a passagem da caminhada para a corrida suavizada entre 5,2 e 6 km/h) vezes o peso, a 5 kcal por litro de oxigênio. O total aparece no painel ao encerrar o treino e em cada registro de **Evolução**, e inclui o gasto de repouso do período. A frequência cardíaca não entra nessa conta: com a carga medida, as fórmulas por BPM erram mais do que ela. A célula **Calorias** do painel continua mostrando o número que a esteira envia.
+O painel da esteira calcula as kcal com um peso padrão quando não dá para informar o seu. O app refaz a conta com o peso do perfil, a cada segundo em movimento, em duas partes, ambas em W por kg: o gasto acima do repouso, que sai da carga medida (velocidade e inclinação; `netWatts`, em `src/workouts/model.ts`), e o repouso da própria pessoa (`restWatts`, em `src/workouts/physiology.ts`). Essa conta não usa a escala de METs do ACSM, que continua só no plano de cargas, nos ajustes e na IA.
 
-Com a cadência da XOSS X2 Pro, a conta usa a equação do que a pessoa está fazendo, e não a velocidade: correndo quem dá 145 passos por minuto ou mais, andando quem dá menos de 135, e entre os dois o que já era, sobre a mediana dos últimos 10 segundos (assim um trote lento a 5,6 km/h conta como corrida, e uma caminhada apertada a 6,5 km/h, como caminhada). Isso vale só para as kcal e para o que o painel mostra (cadência e passada, a distância de cada passo): a conta que escolhe e ajusta a carga continua na escala por velocidade, porque é nela que a FC sobe em linha reta com a carga.
+- **Andando**, vale a equação LCDA (Looney e colaboradores, Medicine & Science in Sports & Exercise), com S em m/s e G a rampa em fração. Os termos de velocidade são os do artigo de 2022, ajustados no plano até 1,96 m/s (7 km/h); o de rampa é o de 2019, ajustado de −40% a +45%. O 0,19 é o que sobra parado, o custo de ficar em pé. Acima de 7 km/h, onde o termo S⁴ dispararia, vale o gasto por metro do limite, que cresce em linha reta com a velocidade (só chega lá quem a cadência diz que anda com a lona em velocidade de corrida):
+
+  ```
+  W/kg = 0,19 + 1,78·S^0,58 + 0,27·S⁴ + 34·S·G·(1 − 1,05^(1 − 1,1^(100G + 32)))
+  ```
+
+- **Correndo**, vale a equação de corrida do ACSM sem o termo de repouso dela (`0,2·v + 0,9·v·G` ml/kg/min, com v em m/min), convertida a 5 kcal por litro de oxigênio.
+- **O repouso** é o da pessoa, pela equação de Mifflin-St Jeor (kcal por dia = 10·peso + 6,25·altura − 5·idade, mais 5 para homens ou menos 161 para mulheres; sem o sexo no perfil, o meio entre os dois), e não os 3,5 ml/kg/min de livro. O artigo da LCDA tira o repouso da massa magra medida (equação de Cunningham); o app, sem essa medida, usa a de Mifflin-St Jeor, e essa combinação não tem estudo de validação próprio. Em pessoas com obesidade o repouso medido fica perto de 2,5 ml/kg/min, e a conta antiga superestimava a caminhada em rampa em 8 a 16% nesse perfil (Browning e colaboradores, Journal of Applied Physiology, 2013; estudo E-MECHANIC, MSSE, 2025).
+
+Saem dois números. O **total** soma ao gasto acima do repouso o repouso da pessoa no tempo em que a lona andou; o **acima do repouso** é o que o treino acrescentou ao dia, o mais útil para controle de peso. Ao encerrar, o painel mostra os dois (**Treino encerrado · cerca de 430 kcal, 360 acima do repouso**). No histórico da **Evolução**, o total fica no número **kcal** do cartão, e a legenda ganha **· 360 kcal acima do repouso**. A célula **Calorias** do painel continua mostrando o número que a esteira envia.
+
+A soma segundo a segundo usa o peso do perfil do dia do treino, e o registro guarda o gasto acima do repouso em J por kg (`netJoules`). Nos registros antigos, sem essa soma, ele sai da carga média de cada etapa.
+
+Com a cadência da XOSS X2 Pro, a conta usa a equação do que a pessoa está fazendo, e não a velocidade: correndo quem dá 145 passos por minuto ou mais, andando quem dá menos de 135, e entre os dois o que já era, sobre a mediana dos últimos 10 segundos (assim um trote lento a 5,6 km/h conta como corrida, e uma caminhada apertada a 6,5 km/h, como caminhada). Sem cadência, é corrida de 6 km/h em diante, e entre 5,2 e 6 km/h o gasto vai de uma equação à outra em linha reta. Fora da lona (veja [Fora da lona e cadência caindo](#fora-da-lona-e-cadência-caindo)), o segundo conta como em pé. A cadência vale só para as kcal e para o que o painel mostra (cadência e passada, a distância de cada passo): a conta que escolhe e ajusta a carga continua na escala por velocidade, porque é nela que a FC sobe em linha reta com a carga.
+
+É uma estimativa, com limites:
+
+- sobra um erro individual de uns 8 a 10%, que só a medição de gases tira;
+- a frequência cardíaca não entra na conta: com a carga medida, ela não melhora a estimativa;
+- segurar no corrimão reduz o gasto real em 15 a 21% (Berling e colaboradores, 2006), e a conta não sabe disso;
+- o gasto depois do treino (EPOC) não entra.
+
+### Condição aeróbica e peso
+
+O topo de **Minha evolução** tem dois cartões, **Condição aeróbica** e **Peso**, cada um com um gráfico no período escolhido no seletor de cima. O gráfico só desenha o que cai na janela, que termina agora; sem nada nela, diz o último valor de antes.
+
+#### Condição aeróbica
+
+A nota de 0 a 100 é feita pelo app (`src/workouts/fitness.ts`), sem IA, e é refeita a cada treino que entra no histórico. Ela parte do VO₂máx (ml/kg/min), que nenhum treino submáximo mede: o app o estima pela reserva de frequência cardíaca. A fração da reserva (do repouso à máxima) usada numa carga estável é a fração da reserva de consumo de oxigênio usada nela, então o gasto da carga do treino e o BPM que ela deu são levados do repouso até a FC máxima em uso. Com o gasto em W/kg, `carga` é o gasto acima do repouso da carga de referência e `repouso` é o da pessoa, os mesmos das kcal (veja [Calorias estimadas](#calorias-estimadas)), com o perfil de hoje; o VO₂máx é o gasto máximo em oxigênio, a 5 kcal por litro (0,3487 W/kg por ml/kg/min):
+
+```
+gasto máximo = repouso + carga × (FC máx − FC rep) ÷ (FC carga − FC rep)
+VO₂máx = gasto máximo ÷ 0,3487
+```
+
+Para um homem de 35 anos, com 80 kg e 175 cm, o repouso é de 1.724 kcal por dia (800 + 1.093,75 − 175 + 5), ou 1,04 W/kg. Uma caminhada a 5,2 km/h com 8% de rampa custa 7,04 W/kg acima do repouso; se ela leva a FC de 60 a 150, com máxima de 180, usa 75% da reserva, e o gasto máximo é 1,04 + 7,04 ÷ 0,75 ≈ 10,44 W/kg, ou 10,44 ÷ 0,3487 ≈ 29,9 ml/kg/min. A carga e o BPM são os mesmos que o plano do dia usa: o patamar de referência da sessão contínua ou o fim dos blocos (veja [Sessões e sugestão do dia](#sessões-e-sugestão-do-dia)).
+
+A nota é o percentil desse VO₂máx entre pessoas do mesmo sexo e da mesma década de idade (50 = a mediana delas), em linha reta entre os percentis 10 e 90 da tabela do registro FRIEND, atualização de 2022 (Kaminsky e colaboradores, Mayo Clinic Proceedings 97(2):285–293, [doi 10.1016/j.mayocp.2021.08.020](https://doi.org/10.1016/j.mayocp.2021.08.020)). Para um homem de 30 a 39 anos, 29,9 fica logo acima do percentil 20 (29,8): nota 20. Fora da tabela a reta continua, e a nota fica entre 1 e 99. A comparação é aproximada: a tabela é de uma população americana sem doença cardiovascular conhecida, com o VO₂máx medido em teste máximo com análise de gases, e o do app é estimado. Serve para acompanhar a tendência, não para comparar com um teste de laboratório.
+
+O número em destaque é a mediana dos 3 últimos treinos firmes, porque um treino sozinho oscila com calor, sono e café; sem nenhum firme, a dos aproximados, com o aviso. Ele não depende do período, e a data ao lado diz de quando é o treino mais novo da conta. A variação no período compara o primeiro e o último ponto firme da janela.
+
+Um treino dá ponto **vazado** (aproximado: fica fora da linha e do destaque, e o erro vai para os dois lados) quando:
+
+- é de tiros (blocos de até 5 minutos): a FC ainda sobe até o fim do bloco e fica abaixo da que a carga daria, o que infla a estimativa;
+- foi um trote entre 6 e 8 km/h, onde a equação de corrida do ACSM ainda não vale;
+- o esforço ficou abaixo de 50% da reserva de FC: em esforço leve a FC responde a mais coisas que a carga, e a recuperação ativa costuma cair aqui;
+- é um treino livre, ou a sessão não tem patamar de referência nem fim de blocos;
+- metade ou mais das leituras veio do sensor de mão, que lê em pegadas curtas;
+- a FC passou da máxima em uso: a máxima está subestimada, e a conta devolve só um piso.
+
+Um treino não dá ponto quando é curto demais ou sem leitura (menos de 3 minutos em movimento ou de 10 leituras de BPM), quando o esforço ficou abaixo de 30% da reserva (a essa altura, 5 bpm a mais ou a menos já mudam o resultado em 13%) e quando foi feito numa carga cujo custo o app não sabe medir: sem dados por etapa, entre 5,2 e 6 km/h, ou correndo num bloco cujo alvo era de caminhada. Nesses a estimativa sai sempre para baixo, e o gráfico desenharia uma melhora que não houve quando a pessoa voltasse à escada de cargas. Um VO₂máx fora de 8 a 90 ml/kg/min é erro de leitura e também fica de fora.
+
+A série inteira é recalculada com a FC de repouso e a máxima em uso hoje, e com o perfil de hoje (idade e sexo na nota; peso e altura também, no gasto de repouso): uma correção da FC máxima muda todos os pontos de uma vez, em vez de aparecer como um salto de condição no dia em que foi feita. Sem o sexo no Perfil, o cartão mostra só o VO₂máx, com um atalho para o Perfil; sem FC de repouso medida, não há estimativa. O cartão **Condicionamento estimado pela IA**, logo abaixo, continua à parte.
+
+#### Registro de peso
+
+O registro guarda uma pesagem por dia, na tabela `weights`: registrar de novo no mesmo dia substitui a anterior. A pesagem entra pelo botão **Registrar peso**, no cartão **Peso**, ou ao mudar o peso em **Meu perfil**; com o registro já começado, salvar o Perfil só para trocar a idade ou o sexo não conta como pesagem. Nos dois caminhos o peso do perfil muda junto, e é ele que as kcal dos treinos seguintes usam (veja [Calorias estimadas](#calorias-estimadas)).
+
+Na primeira abertura o registro nasce do peso guardado em cada treino da esteira real, contando só as mudanças: repetir o peso de um treino para o outro não é pesar de novo. Se o peso atual do perfil for outro que o do último treino, ele fecha a lista com a data daquela abertura. "Apagar perfil e treinos" apaga também o registro.
 
 ### Quando a IA é chamada
 
@@ -254,7 +312,7 @@ As três chamadas usam o modelo `deepseek-flash` da DeepSeek, sempre com racioc�
 | Revisão da carga | durante o treino guiado, a cada 30 segundos com a cinta (ou a cada pegada no sensor de mão), quando a mediana não está acima da faixa e há mais de uma decisão possível | `low` | faixa e alvo, FC máxima, etapa atual com os alvos e o tempo que falta, BPM do momento, subida em 30 s e projeção até o fim da etapa, os últimos 2 minutos de BPM e carga, os blocos de esforço já feitos, os ajustes de hoje, a FC de repouso de hoje com a origem, a cadência (só informativa) e o que a IA pode decidir |
 | Avaliação | ao fim de uma sessão com 3 minutos e 10 leituras ou mais | `max` | idade, resumo da sessão por tipo de bloco (com a cadência média e a variação da passada), patamares, de onde vieram os batimentos, a FC de repouso de hoje com a origem, sessões anteriores e estimativas de FC máxima |
 
-Peso e altura ficam só no aparelho: nenhuma chamada os envia. A revisão da carga não leva o perfil: só a FC de repouso do dia e a máxima em uso. O repouso vai sempre com a origem (`restSource`: `parado` ou `andando`; os registros antigos, sem ela, vão como `andando`): os três prompts dizem que a medida parado fica perto do repouso real e que a lida andando fica de 10 a 20 bpm acima dele, e o repouso em uso do plano já vem com o desconto feito, para a IA não descontar duas vezes. A prontidão do dia (HRV) não vai para a IA. A versão dos prompts é a 13.
+Peso, altura e sexo ficam só no aparelho: nenhuma chamada os envia. A revisão da carga não leva o perfil: só a FC de repouso do dia e a máxima em uso. O repouso vai sempre com a origem (`restSource`: `parado` ou `andando`; os registros antigos, sem ela, vão como `andando`): os três prompts dizem que a medida parado fica perto do repouso real e que a lida andando fica de 10 a 20 bpm acima dele, e o repouso em uso do plano já vem com o desconto feito, para a IA não descontar duas vezes. A prontidão do dia (HRV) não vai para a IA. A versão dos prompts é a 13.
 
 O plano e a avaliação têm até 3 novas tentativas em falha de rede, erro do servidor ou resposta fora do formato. A revisão da carga tem 28 segundos e nenhuma nova tentativa: a seguinte já vem 30 segundos depois, com leituras novas, e não começa com outra ainda sem resposta. Sem chave da DeepSeek configurada, nada é enviado nem gravado no diário, e o treino segue com a conta do app.
 
@@ -282,7 +340,7 @@ Num bloco de esforço que não seja tiro, com a pessoa na lona, se a esteira fic
 
 #### Fora da lona e cadência caindo
 
-Com a cadência da X2 Pro, o app sabe quando a pessoa sai da lona (para pegar água, a toalha ou o celular) com ela andando. Num bloco de esforço a 5 km/h ou mais, depois de a cadência ter passado de zero na etapa, 10 segundos com a cadência medida em zero viram **fora da lona**, até a cadência voltar. Nesse tempo, e por mais 1 minuto depois da volta (a revisão olha o último minuto de leituras), a carga não sobe, nem pela regra local, nem pela IA, nem pela decisão do bloco seguinte; a trava e as reduções continuam valendo. As leituras de BPM fora da lona não entram nas contas da etapa, nos batimentos minuto a minuto nem nos totais do treino: o BPM baixo de quem está parado ao lado da lona puxaria para cima a carga do próximo plano. Nesses segundos as kcal contam o gasto de repouso (1 MET), e não o da carga da lona. Esses segundos ficam marcados na trilha do treino. Cadência sem valor (consulta atrasada, download da cinta em curso, app em segundo plano) nunca conta como zero.
+Com a cadência da X2 Pro, o app sabe quando a pessoa sai da lona (para pegar água, a toalha ou o celular) com ela andando. Num bloco de esforço a 5 km/h ou mais, depois de a cadência ter passado de zero na etapa, 10 segundos com a cadência medida em zero viram **fora da lona**, até a cadência voltar. Nesse tempo, e por mais 1 minuto depois da volta (a revisão olha o último minuto de leituras), a carga não sobe, nem pela regra local, nem pela IA, nem pela decisão do bloco seguinte; a trava e as reduções continuam valendo. As leituras de BPM fora da lona não entram nas contas da etapa, nos batimentos minuto a minuto nem nos totais do treino: o BPM baixo de quem está parado ao lado da lona puxaria para cima a carga do próximo plano. Nesses segundos as kcal contam o gasto de quem está em pé (o repouso e o 0,19 W/kg da equação de caminhada), e não o da carga da lona. Esses segundos ficam marcados na trilha do treino. Cadência sem valor (consulta atrasada, download da cinta em curso, app em segundo plano) nunca conta como zero.
 
 Num bloco de esforço, se a cadência média dos últimos 30 segundos cai 8% ou mais abaixo da do primeiro minuto do bloco, na mesma velocidade, o painel mostra uma vez por bloco **Cadência caindo: passos mais curtos e rápidos**: passos mais longos e lentos são o começo da fadiga. Depois de um corte de velocidade a cadência cai sozinha, e a comparação não vale.
 
@@ -437,16 +495,16 @@ esteira Matrix T600X  ── codec FTMS puro em src/ftms
 | --- | --- |
 | `src/app` | rotas do Expo Router; a rota principal mostra a conexão ou o cockpit conforme a fase da sessão |
 | `src/screens` | tela de conexão e tela do cockpit |
-| `src/components` | primitivas visuais e blocos do cockpit (cartões, métricas, zona de batimentos, avisos) |
+| `src/components` | primitivas visuais e blocos do cockpit (cartões, métricas, zona de batimentos, avisos), seletor segmentado e gráfico no tempo da evolução |
 | `src/treadmill` | sessão (estado, busca, conexão, leitura), contrato de tipos, contexto React e constantes da T600X |
 | `src/heart` | cinta de batimentos: codec do Heart Rate Measurement com RR, filtro e contas dos RR, sessão (pareamento, busca, conexão, leitura, reconciliação com a X2 Pro) e contexto React |
 | `src/heart/xoss` | canal proprietário da XOSS X2 Pro: quadros, YMODEM, FIT, perfil e o cliente |
 | `src/ftms` | codec puro do FTMS: bytes, Treadmill Data, Machine Status, Training Status, Device Information, Feature e faixas |
 | `src/ble` | contrato `BleTransport`, implementação com `react-native-ble-manager` e permissões do Android |
 | `src/simulator` | esteira simulada que fala FTMS em bytes; usada no modo demonstração e nos testes |
-| `src/workouts` | treinos guiados: plano e etapas, sessão de treino, regras de carga, frequência cardíaca, prompts e chamadas à DeepSeek, cenários de diagnóstico e banco SQLite |
+| `src/workouts` | treinos guiados: plano e etapas, sessão de treino, regras de carga, frequência cardíaca, condição aeróbica (`fitness.ts`), registro de peso e períodos da evolução (`evolution.ts`), prompts e chamadas à DeepSeek, cenários de diagnóstico e banco SQLite |
 | `src/hooks` | tema e relógio de interface |
-| `src/utils` | formatação de números e textos em português do Brasil |
+| `src/utils` | formatação de números e textos em português do Brasil e escala do eixo dos gráficos |
 | `src/constants` | tokens de tema: cores, tipografia, espaçamento |
 
 `src/app-services.ts` cria o transporte e as duas sessões, que vivem durante toda a execução do app.
@@ -471,7 +529,7 @@ perdido, queda no meio, fila presa); o decodificador FIT lê o arquivo real de 7
 
 Nos treinos guiados, a suíte cobre o plano, a sessão, as regras de carga, a frequência cardíaca (com
 o repouso medido parado e a prontidão do dia, em `src/workouts/rest.ts`), os textos das telas que
-saem de `src/workouts/briefing.ts` e a montagem e validação dos prompts, sem chamar a DeepSeek. A qualidade das respostas da IA é medida à
+saem de `src/workouts/briefing.ts`, a condição aeróbica (a conta do VO₂máx, a nota pela tabela, os pontos aproximados e o número em destaque), o registro de peso (a semente pelos treinos, a pesagem do dia e o que é apagado com os dados) e a montagem e validação dos prompts, sem chamar a DeepSeek. A qualidade das respostas da IA é medida à
 parte, no aparelho, pelos cenários de **Diagnóstico da IA**.
 
 ## Limitações conhecidas do firmware

@@ -136,3 +136,9 @@ export function signalLabel(level: SignalLevel): string {
       return 'Sinal desconhecido';
   }
 }
+
+/** Dia e mês locais "dd/mm" de um instante em milissegundos: as pontas dos gráficos. */
+export function formatDayMonth(timestampMs: number): string {
+  const date = new Date(timestampMs);
+  return `${twoDigits(date.getDate())}/${twoDigits(date.getMonth() + 1)}`;
+}

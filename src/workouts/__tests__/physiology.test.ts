@@ -2,11 +2,11 @@ import type { TreadmillSample } from '@/treadmill/types';
 import {
   accumulate,
   emptyLog,
-  energyCost,
-  metabolicCost,
   newWorkout,
   validLoad,
+  validProfile,
   type Plan,
+  type Profile,
   type Workout,
 } from '../model';
 import {
@@ -18,6 +18,7 @@ import {
   energyKcal,
   forcedReductions,
   heartProfile,
+  kcalPerHour,
   loadLadder,
   rampTopMets,
   maxBounds,
@@ -26,6 +27,7 @@ import {
   observedPeak,
   restingBpm,
   restOf,
+  restWatts,
 } from '../physiology';
 import { sessionPlan, sessions, type SessionKey } from '../week';
 
@@ -297,11 +299,49 @@ it('o alvo dos blocos de esforço é o alto da faixa; em recuperação, a faixa 
   expect(aimBand({ low: 90, high: 108 }, 'Recuperação')).toEqual({ bpm: 96, low: 90, high: 108 });
 });
 
-it('estima as kcal pela carga de cada segundo e pelo peso do perfil', () => {
-  const moving = (kmh: number, incline: number, seconds: number, weightKg = 78) => {
-    let w = newWorkout({ ...profile, weightKg }, 'ble', null);
+describe('gasto de repouso e kcal', () => {
+  // kcal por dia de Mifflin-St Jeor para o perfil fictício de 40 anos, 78 kg e 175 cm:
+  // 10 × 78 + 6,25 × 175 − 5 × 40 = 1673,75, + 5 para homens, − 161 para mulheres, − 78 (o meio) sem o sexo.
+  // Em W/kg: kcal/dia × 4184 J ÷ 86400 s ÷ 78 kg.
+  it('o repouso sai de Mifflin-St Jeor pelo sexo, e sem ele fica no meio', () => {
+    // 1678,75 × 4184 ÷ 86400 ÷ 78 = 1,04224.
+    expect(restWatts({ ...profile, sex: 'M' })).toBeCloseTo(1.04224, 5);
+    // 1512,75 kcal/dia: 0,93918.
+    expect(restWatts({ ...profile, sex: 'F' })).toBeCloseTo(0.93918, 5);
+    // 1595,75 kcal/dia: 0,99071, a média exata dos dois.
+    expect(restWatts(profile)).toBeCloseTo(0.99071, 5);
+    expect(restWatts(profile)).toBeCloseTo((restWatts({ ...profile, sex: 'M' }) + restWatts({ ...profile, sex: 'F' })) / 2, 12);
+    // Por kg, o repouso cai com o peso: 100 kg dão 1815,75 kcal/dia, 0,87929 W/kg.
+    expect(restWatts({ ...profile, weightKg: 100 })).toBeCloseTo(0.87929, 5);
+  });
+
+  it('o repouso não fica negativo num perfil absurdo que o Perfil aceita', () => {
+    // 120 anos, 10 kg, 50 cm: 10 × 10 + 6,25 × 50 − 5 × 120 = −187,5 kcal/dia antes do sexo; com ele, −182,5,
+    // −348,5 e −265,5. A equação fica negativa, e o repouso para em zero.
+    const odd: Profile = { age: 120, weightKg: 10, heightCm: 50 };
+    expect(validProfile(odd)).toBe(true);
+    expect(restWatts(odd)).toBe(0);
+    expect(restWatts({ ...odd, sex: 'M' })).toBe(0);
+    expect(restWatts({ ...odd, sex: 'F' })).toBe(0);
+    // Sem repouso, as kcal por hora parado são só as de ficar em pé: 0,19 × 10 kg × 3600 ÷ 4184 = 1,6.
+    expect(kcalPerHour(odd, 0, 0)).toBe(2);
+  });
+
+  it('as kcal por hora numa carga somam o repouso ao gasto da carga', () => {
+    // Homem, 5,2 km/h a 10%: (1,04224 + 8,12320) W/kg × 78 kg × 3600 s ÷ 4184 = 615,1.
+    expect(kcalPerHour({ ...profile, sex: 'M' }, 5.2, 10)).toBe(615);
+    // Mulher, correndo a 10 km/h e 1%: (0,93918 + 12,14522) × 78 × 3600 ÷ 4184 = 878,1.
+    expect(kcalPerHour({ ...profile, sex: 'F' }, 10, 1)).toBe(878);
+    // Homem, 5,6 km/h no plano, sem cadência: na reta entre a caminhada e a corrida, (1,04224 + 5,27092) × 78 × 3600 ÷ 4184 = 423,7.
+    expect(kcalPerHour({ ...profile, sex: 'M' }, 5.6, 0)).toBe(424);
+    // Parado em pé, sem o sexo: (0,99071 + 0,19) × 78 × 3600 ÷ 4184 = 79,2.
+    expect(kcalPerHour(profile, 0, 0)).toBe(79);
+  });
+
+  const moving = (kmh: number, incline: number, seconds: number, extra: Partial<Profile> = {}, offBeltSeconds = 0) => {
+    let w = newWorkout({ ...profile, ...extra }, 'ble', null);
     let previous: TreadmillSample | null = null;
-    for (let t = 0; t <= seconds; t++) {
+    for (let t = 0; t <= seconds + offBeltSeconds; t++) {
       const sample: TreadmillSample = {
         at: t * 1000,
         speedKmh: kmh,
@@ -310,46 +350,78 @@ it('estima as kcal pela carga de cada segundo e pelo peso do perfil', () => {
         energyKcal: null,
         distanceM: null,
       };
-      w = { ...w, totals: accumulate(w.totals, sample, previous) };
+      w = { ...w, totals: accumulate(w.totals, sample, previous, { offBelt: t > seconds }) };
       previous = sample;
     }
     return w;
   };
-  // 5,2 km/h a 2% custa 4,368 METs: 45 min × 4,368 × 0,0175 kcal por kg × 78 kg.
+  // 5,2 km/h a 2% custam 4,25421 W/kg acima do repouso (LCDA). Em 45 min: 4,25421 × 2700 = 11486,4 J/kg.
   const walk = moving(5.2, 2, 2700);
-  expect(walk.totals.metMs).toBeCloseTo(4.368 * 2700000, -4);
-  expect(energyKcal(walk)).toBe(268);
-  // O gasto acompanha o peso; a frequência cardíaca não entra na conta.
-  expect(energyKcal(moving(5.2, 2, 2700, 100))).toBe(344);
-  // Correndo vale a equação de corrida: 10 km/h a 1% são 10,95 METs.
-  expect(energyKcal(moving(10, 1, 600, 80))).toBe(153);
-  expect(energyKcal(newWorkout(profile, 'ble', null))).toBeNull();
-  // Entre 5,2 e 6 km/h o custo vai da equação de caminhada à de corrida sem salto.
-  expect([5.2, 5.4, 5.6, 5.8, 6].map((kmh) => Math.round(energyCost(kmh, 0) * 100) / 100)).toEqual([
-    3.48, 4.29, 5.1, 5.9, 6.71,
-  ]);
-  // Até 5,2 km/h vale a equação de caminhada pura.
-  expect(energyCost(5.2, 2)).toBe(metabolicCost(5.2, 2));
-  // 5,6 km/h a 2% já está no trecho interpolado: 5,798 METs, 356 kcal em 45 min.
-  expect(energyCost(5.6, 2)).toBeCloseTo(5.798, 3);
-  expect(energyKcal(moving(5.6, 2, 2700))).toBe(356);
-  // O custo que o plano compara continua sendo o da caminhada.
-  expect(mets(5.9, 0)).toBe(3.8);
-  // Registro antigo, sem a soma segundo a segundo: a conta sai da carga média de cada etapa.
-  const stage = (kmh: number, incline: number, seconds: number) => ({
-    ...emptyLog(),
-    ms: seconds * 1000,
-    distanceM: (kmh * seconds) / 3.6,
-    inclineMs: incline * seconds * 1000,
-    inclineDurationMs: seconds * 1000,
+
+  it('estima as kcal pela carga de cada segundo e pelo peso do perfil, com e sem o repouso', () => {
+    expect(walk.totals.netJoules).toBeCloseTo(4.25421 * 2700, 1);
+    // Acima do repouso: 11486,4 × 78 ÷ 4184 = 214,1. Repouso em 45 min: 1595,75 kcal/dia × 2700 ÷ 86400 = 49,9.
+    expect(energyKcal(walk)).toEqual({ total: 264, active: 214 });
+    // O gasto acompanha o peso (e o repouso, o de Mifflin-St Jeor do novo peso: 1815,75 × 2700 ÷ 86400 = 56,7);
+    // a frequência cardíaca não entra na conta. 11486,4 × 100 ÷ 4184 = 274,5.
+    expect(energyKcal(moving(5.2, 2, 2700, { weightKg: 100 }))).toEqual({ total: 331, active: 275 });
+    // O sexo só muda o repouso: 1678,75 × 2700 ÷ 86400 = 52,5 e 1512,75 × 2700 ÷ 86400 = 47,3.
+    expect(energyKcal(moving(5.2, 2, 2700, { sex: 'M' }))).toEqual({ total: 267, active: 214 });
+    expect(energyKcal(moving(5.2, 2, 2700, { sex: 'F' }))).toEqual({ total: 261, active: 214 });
+    // Correndo vale a equação de corrida: 10 km/h a 1% são 12,14522 W/kg, 10 min a 80 kg dão 139,3 acima do
+    // repouso; repouso de 1615,75 kcal/dia × 600 ÷ 86400 = 11,2.
+    expect(energyKcal(moving(10, 1, 600, { weightKg: 80 }))).toEqual({ total: 151, active: 139 });
+    // 5,6 km/h a 2% está na reta entre a caminhada e a corrida: (4,25421 + 7,60093) ÷ 2 = 5,92757 W/kg,
+    // × 2700 × 78 ÷ 4184 = 298,4.
+    expect(energyKcal(moving(5.6, 2, 2700))).toEqual({ total: 348, active: 298 });
+    // O custo que o plano compara continua sendo o da caminhada.
+    expect(mets(5.9, 0)).toBe(3.8);
   });
-  const old: Workout = {
-    ...walk,
-    totals: { ...walk.totals, metMs: undefined },
-    log: [stage(4, 0, 300), stage(5.2, 2, 2100), stage(4, 0, 300)],
-  };
-  // 10 min a 2,9 METs e 35 min a 4,368 METs.
-  expect(energyKcal(old)).toBe(248);
-  // Sem etapas, vale a média da sessão inteira.
-  expect(energyKcal({ ...old, log: undefined })).toBe(268);
+
+  it('o total menos o gasto acima do repouso é o repouso do tempo em movimento', () => {
+    for (const w of [walk, moving(10, 1, 600, { weightKg: 80 }), moving(4, 0, 1200, { sex: 'F' })]) {
+      const kcal = energyKcal(w)!;
+      // O repouso em kcal: W/kg × kg × segundos ÷ 4184. Cada parcela foi arredondada à parte: até 1 kcal de diferença.
+      const rest = (restWatts(w.profile) * w.profile.weightKg * w.totals.movingMs) / 1000 / 4184;
+      expect(Math.abs(kcal.total - kcal.active - rest)).toBeLessThanOrEqual(1);
+      expect(kcal.total).toBeGreaterThan(kcal.active);
+    }
+  });
+
+  it('sem tempo em movimento não há estimativa', () => {
+    expect(energyKcal(newWorkout(profile, 'ble', null))).toBeNull();
+  });
+
+  it('os segundos fora da lona valem o custo de ficar em pé, mais o repouso', () => {
+    // 10 min a 5,2 km/h e 2% e 5 min ao lado da lona: 4,25421 × 600 + 0,19 × 300 = 2609,5 J/kg, × 78 ÷ 4184 = 48,6.
+    // O repouso conta nos 15 min: 1595,75 × 900 ÷ 86400 = 16,6.
+    const off = moving(5.2, 2, 600, {}, 300);
+    expect(off.totals.movingMs).toBe(900000);
+    expect(off.totals.netJoules).toBeCloseTo(4.25421 * 600 + 0.19 * 300, 1);
+    expect(energyKcal(off)).toEqual({ total: 65, active: 49 });
+    // Os mesmos 15 min todos na carga gastariam bem mais acima do repouso: 4,25421 × 900 × 78 ÷ 4184 = 71,4.
+    expect(energyKcal(moving(5.2, 2, 900))!.active).toBe(71);
+  });
+
+  it('num registro antigo, sem a soma segundo a segundo, a conta sai da carga média de cada etapa', () => {
+    const stage = (kmh: number, incline: number, seconds: number) => ({
+      ...emptyLog(),
+      ms: seconds * 1000,
+      distanceM: (kmh * seconds) / 3.6,
+      inclineMs: incline * seconds * 1000,
+      inclineDurationMs: seconds * 1000,
+    });
+    const old: Workout = {
+      ...walk,
+      totals: { ...walk.totals, netJoules: undefined },
+      log: [stage(4, 0, 300), stage(5.2, 2, 2100), stage(4, 0, 300)],
+    };
+    // 10 min a 4 km/h no plano (2,49369 W/kg) e 35 min a 4,25421: 1496,2 + 8933,8 = 10430,1 J/kg, × 78 ÷ 4184 = 194,4.
+    // O repouso é o dos 45 min em movimento dos totais: 49,9.
+    expect(energyKcal(old)).toEqual({ total: 244, active: 194 });
+    // Sem etapas, vale a média da sessão inteira: 5,2 km/h e 2%, o mesmo do treino gravado segundo a segundo.
+    expect(energyKcal({ ...old, log: undefined })).toEqual({ total: 264, active: 214 });
+    // As etapas sem tempo não entram, e sem nenhuma etapa com tempo vale a sessão inteira.
+    expect(energyKcal({ ...old, log: [{ ...emptyLog() }] })).toEqual({ total: 264, active: 214 });
+  });
 });

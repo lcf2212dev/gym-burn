@@ -27,6 +27,11 @@ jest.mock('../storage', () => ({
   readWorkouts: jest.fn(),
   saveWorkout: jest.fn(),
   saveProfile: jest.fn(),
+  // O perfil e a pesagem do dia, gravados juntos.
+  saveProfileWeighed: jest.fn(),
+  // O registro de peso: vazio, a abertura grava a semente.
+  readWeights: jest.fn(() => []),
+  saveWeights: jest.fn(),
   // A prontidão do dia, medida parado.
   readReadiness: jest.fn(() => []),
   saveReadiness: jest.fn(),

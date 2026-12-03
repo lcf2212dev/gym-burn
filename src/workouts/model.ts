@@ -4,7 +4,10 @@ import type { SessionMode, TreadmillSample } from '@/treadmill/types';
 /** As sessões do plano semanal. */
 export const goals = ['Base aeróbica', 'VO₂máx', 'Recuperação ativa', 'Limiar'] as const;
 export type Goal = (typeof goals)[number];
-export type Profile = { age: number; weightKg: number; heightCm: number };
+/** O sexo só serve para a tabela de referência da condição aeróbica (veja `fitness.ts`). */
+export type Sex = 'M' | 'F';
+/** `sex` não existe nos perfis gravados antes da condição aeróbica. */
+export type Profile = { age: number; weightKg: number; heightCm: number; sex?: Sex };
 
 /**
  * O app não impõe teto de carga: os alvos só ficam dentro do que a esteira
@@ -49,24 +52,69 @@ export function acsm(kmh: number, inclinePercent: number, running: boolean) {
 export const metabolicCost = (kmh: number, inclinePercent: number) =>
   acsm(kmh, inclinePercent, kmh >= RUN_FROM_KMH);
 
+/** W/kg por ml/kg/min de oxigênio, a 5 kcal por litro (20,92 J por ml). */
+export const WATTS_PER_VO2 = 20.92 / 60;
+/** A maior velocidade, em m/s, a que a equação de caminhada foi ajustada (cerca de 7 km/h). */
+const WALK_FIT_TOP_MS = 1.96;
+
 /**
- * Custo metabólico para a conta de kcal. `running` é o passo medido pela
- * cadência da cinta (`stepGait`, em `gait.ts`): com ele vale a equação do que a
- * pessoa está fazendo, em qualquer velocidade (quem corre a 5,5 km/h gasta como
- * quem corre). Sem cadência vale a regra por velocidade, e entre 5,2 e 6 km/h,
- * onde a equação de caminhada subestima o passo apertado e a troca seca para a
- * de corrida quase dobraria o gasto de um décimo de km/h para o outro, o custo
- * vai de uma equação à outra em linha reta. Só serve para as kcal: a conta que
- * decide a carga é `metabolicCost`, sempre pela velocidade.
+ * Gasto de energia acima do repouso numa carga, em W por kg de peso: a base
+ * das kcal e da condição aeróbica. Não é a escala que decide a carga: essa é
+ * `metabolicCost`, em METs do ACSM, que só precisa ordenar as cargas e manter
+ * a reta com a FC.
+ *
+ * Andando vale a equação LCDA (Looney e colaboradores, Medicine & Science in
+ * Sports & Exercise), com a velocidade em m/s e a rampa em fração:
+ *
+ *   0,19 + 1,78·S^0,58 + 0,27·S⁴ + 34·S·G·(1 − 1,05^(1 − 1,1^(100G + 32)))
+ *
+ * Os termos de velocidade são os do artigo de 2022 (equação 2, sem carga nas
+ * costas), ajustados no plano até 1,96 m/s; o de rampa é o de 2019 (equação 3
+ * do de 2022), ajustado de −40% a +45%. No artigo o repouso que se soma a
+ * isso vem da massa magra medida (equação de Cunningham); aqui, sem essa
+ * medida, vem de Mifflin-St Jeor (`restWatts`).
+ *
+ * O 0,19 é o que sobra parado (`kmh` = 0): o custo de ficar em pé. Contra a do
+ * ACSM, o gasto acima do repouso sai uns 4% menor na rampa a 5,2 km/h e maior
+ * na caminhada rápida no plano, onde a do ACSM, que é uma reta, fica abaixo do
+ * medido. Acima de 1,96 m/s a equação não foi ajustada, e o termo S⁴ dispara
+ * (a 10 km/h daria quase o dobro da corrida): dali em diante vale o gasto por
+ * metro do limite, que cresce em linha reta com a velocidade. Só chega lá quem
+ * a cadência diz que anda com a lona em velocidade de corrida, como alguém com
+ * os pés nos estribos num treino livre.
+ *
+ * Correndo vale a equação de corrida do ACSM sem o termo de repouso dela (o
+ * repouso da pessoa entra à parte, veja `restWatts` em `physiology.ts`).
+ *
+ * `running` é o passo medido pela cadência da cinta (`stepGait`, em
+ * `gait.ts`): com ele vale a equação do que a pessoa está fazendo, em qualquer
+ * velocidade (quem corre a 5,5 km/h gasta como quem corre). Sem cadência vale
+ * a regra por velocidade, corrida de 6 km/h em diante, e entre 5,2 e 6 km/h,
+ * onde não dá para saber se a pessoa anda apertado ou já trota e a troca seca
+ * de equação mudaria o gasto em 50% de um décimo de km/h para o outro, o gasto
+ * vai de uma equação à outra em linha reta.
  */
-export function energyCost(kmh: number, inclinePercent: number, running?: boolean | null) {
-  if (running != null) return acsm(kmh, inclinePercent, running);
-  if (kmh <= WALK_TOP_KMH || kmh >= RUN_FROM_KMH) return metabolicCost(kmh, inclinePercent);
-  const share = (kmh - WALK_TOP_KMH) / (RUN_FROM_KMH - WALK_TOP_KMH);
-  return (
-    (1 - share) * acsm(WALK_TOP_KMH, inclinePercent, false) +
-    share * acsm(RUN_FROM_KMH, inclinePercent, true)
-  );
+export function netWatts(kmh: number, inclinePercent: number, running?: boolean | null): number {
+  if (running == null && kmh > WALK_TOP_KMH && kmh < RUN_FROM_KMH) {
+    const share = (kmh - WALK_TOP_KMH) / (RUN_FROM_KMH - WALK_TOP_KMH);
+    return (
+      (1 - share) * netWatts(WALK_TOP_KMH, inclinePercent, false) +
+      share * netWatts(RUN_FROM_KMH, inclinePercent, true)
+    );
+  }
+  const grade = inclinePercent / 100;
+  if (running ?? kmh >= RUN_FROM_KMH) {
+    const perMinute = (kmh * 1000) / 60;
+    return (0.2 * perMinute + 0.9 * perMinute * grade) * WATTS_PER_VO2;
+  }
+  const speed = kmh / 3.6;
+  const s = Math.min(speed, WALK_FIT_TOP_MS);
+  const fitted =
+    0.19 +
+    1.78 * s ** 0.58 +
+    0.27 * s ** 4 +
+    34 * s * grade * (1 - 1.05 ** (1 - 1.1 ** (100 * grade + 32)));
+  return speed > WALK_FIT_TOP_MS ? (fitted * speed) / WALK_FIT_TOP_MS : fitted;
 }
 
 export type Stage = {
@@ -102,10 +150,11 @@ export type Totals = {
   /** Quantas das leituras vieram da cinta no peito. Não existe nos registros mais antigos. */
   strapCount?: number;
   /**
-   * Custo metabólico somado segundo a segundo, em METs × ms: a base da
-   * estimativa de kcal. Não existe nos registros mais antigos.
+   * Gasto acima do repouso somado segundo a segundo, em J por kg de peso
+   * (`netWatts` × segundos): a base da estimativa de kcal. Não existe nos
+   * registros mais antigos, que guardavam a soma em METs do ACSM (`metMs`).
    */
-  metMs?: number;
+  netJoules?: number;
   // Os três abaixo só existem com a cadência da XOSS X2 Pro.
   /** Cadência somada no tempo, em passos/min × ms, com a lona andando. */
   cadenceMs?: number;
@@ -251,7 +300,8 @@ export function validProfile(p: Profile) {
     Number.isInteger(p.age) &&
     inRange(p.age, 1, 120) &&
     inRange(p.weightKg, 10, 500) &&
-    inRange(p.heightCm, 50, 250)
+    inRange(p.heightCm, 50, 250) &&
+    (p.sex === undefined || p.sex === 'M' || p.sex === 'F')
   );
 }
 
@@ -351,7 +401,7 @@ export function newWorkout(
       bpmSum: 0,
       peakBpm: 0,
       strapCount: 0,
-      metMs: 0,
+      netJoules: 0,
     },
     ended: null,
     reason: '',
@@ -401,10 +451,10 @@ export type Footing = {
 
 /**
  * Soma a amostra aos totais do treino. `running` é o passo medido pela
- * cadência (veja `energyCost`); sem ele as kcal saem da velocidade. Fora da
+ * cadência (veja `netWatts`); sem ele as kcal saem da velocidade. Fora da
  * lona (`offBelt`) o tempo e a distância da lona entram, mas o BPM não (é o
- * de quem está parado ao lado dela), e o gasto desses segundos é o de repouso,
- * 1 MET, e não o da carga.
+ * de quem está parado ao lado dela), e o gasto desses segundos é o de quem
+ * está em pé, e não o da carga.
  */
 export function accumulate(
   t: Totals,
@@ -416,7 +466,7 @@ export function accumulate(
   if (!s) return t;
   const cadence = cadenceTotals(t, s.cadence, s.dt);
   const bpm = offBelt ? null : s.bpm;
-  const cost = offBelt ? 1 : energyCost(s.speed, sample.inclinationPercent ?? 0, running);
+  const watts = offBelt ? netWatts(0, 0, false) : netWatts(s.speed, sample.inclinationPercent ?? 0, running);
   return {
     ...(cadence && { ...cadence, steps: (t.steps ?? 0) + ((s.cadence ?? 0) * s.dt) / 60000 }),
     movingMs: t.movingMs + s.dt,
@@ -427,7 +477,7 @@ export function accumulate(
     bpmSum: t.bpmSum + (bpm ?? 0),
     peakBpm: Math.max(t.peakBpm, bpm ?? 0),
     strapCount: (t.strapCount ?? 0) + (bpm !== null && s.strap ? 1 : 0),
-    metMs: (t.metMs ?? 0) + cost * s.dt,
+    netJoules: (t.netJoules ?? 0) + (watts * s.dt) / 1000,
   };
 }
 

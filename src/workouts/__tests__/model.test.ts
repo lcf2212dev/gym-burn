@@ -1,12 +1,12 @@
 import {
   accumulate,
-  acsm,
   currentCue,
   evidence,
   insufficient,
   logBeats,
   logStage,
   makePlan,
+  netWatts,
   newWorkout,
   validProfile,
   validSession,
@@ -215,7 +215,7 @@ it('com a cinta o pico validado é a mediana de 10 leituras seguidas, e fica gua
   });
   expect(log).toMatchObject({ ms: 3000, offBeltMs: 2000, bpmCount: 2, bpmSum: 261, tail: [130, 131], zone: [0, 0, 2] });
   expect(logBeats([[261, 2]], sample(3000, 5, 90), sample(2000, 5, 90), 3, true)).toEqual([[261, 2]]);
-  // Nos totais também: o BPM de quem está ao lado da lona não conta, e o gasto desses segundos é o de repouso.
+  // Nos totais também: o BPM de quem está ao lado da lona não conta, e o gasto desses segundos é o de quem está em pé.
   let totals = newWorkout(profile, 'ble', null).totals;
   let last: TreadmillSample | null = null;
   [130, 131, 90, 90].forEach((value, t) => {
@@ -224,8 +224,92 @@ it('com a cinta o pico validado é a mediana de 10 leituras seguidas, e fica gua
     last = s;
   });
   expect(totals).toMatchObject({ movingMs: 3000, bpmCount: 2, bpmSum: 261, peakBpm: 131, strapCount: 2 });
-  // Um segundo na carga (5 km/h a 2%, 3,91 METs) e dois em repouso, a 1 MET.
-  expect(totals.metMs).toBeCloseTo(acsm(5, 2, false) * 1000 + 2 * 1000, 6);
+  // Um segundo na carga (5 km/h a 2%, LCDA: 4,0076 W/kg) e dois em pé ao lado da lona, a 0,19 W/kg: 4,3876 J/kg.
+  expect(totals.netJoules).toBeCloseTo(4.0076 + 2 * 0.19, 3);
+});
+
+describe('netWatts', () => {
+  it('andando segue a LCDA, com o custo de ficar em pé como piso', () => {
+    // Parado: só o termo de ficar em pé, 0,19 W/kg, com ou sem rampa (S = 0 zera os outros termos).
+    expect(netWatts(0, 0, false)).toBe(0.19);
+    expect(netWatts(0, 0)).toBe(0.19);
+    expect(netWatts(0, 10)).toBe(0.19);
+    // 5,2 km/h = 1,4444 m/s: 0,19 + 1,78 × 1,4444^0,58 + 0,27 × 1,4444⁴ = 0,19 + 2,2032 + 1,1753 = 3,5685.
+    expect(netWatts(5.2, 0)).toBeCloseTo(3.5685, 4);
+    // A 4 km/h (1,1111 m/s): 0,19 + 1,78 × 1,0630 + 0,27 × 1,5242 = 2,4937.
+    expect(netWatts(4, 0)).toBeCloseTo(2.4937, 4);
+    // Com 10% de rampa: 1,1^42 = 54,76, 1 − 1,05^(−53,76) = 0,9274, e 34 × 1,4444 × 0,1 × 0,9274 = 4,5547 a mais.
+    expect(netWatts(5.2, 10)).toBeCloseTo(8.1232, 4);
+    // 5 km/h a 2%, o mesmo do teste dos totais acima.
+    expect(netWatts(5, 2)).toBeCloseTo(4.0076, 4);
+  });
+
+  it('correndo segue a equação do ACSM sem o repouso', () => {
+    // 10 km/h = 166,67 m/min a 1%: (0,2 + 0,9 × 0,01) × 166,67 = 34,833 ml/kg/min, × 20,92 ÷ 60 = 12,1452 W/kg.
+    expect(netWatts(10, 1)).toBeCloseTo(12.1452, 4);
+    // 6 km/h no plano: 0,2 × 100 = 20 ml/kg/min, 6,9733 W/kg.
+    expect(netWatts(6, 0)).toBeCloseTo(6.9733, 4);
+    // 8 km/h a 1%: 0,209 × 133,33 × 0,34867 = 9,7162.
+    expect(netWatts(8, 1)).toBeCloseTo(9.7162, 4);
+  });
+
+  it('o passo medido manda nos dois sentidos, em qualquer velocidade', () => {
+    // A 4 km/h correndo: 0,2 × 66,67 × 0,34867 = 4,6489, e não os 2,4937 da caminhada.
+    expect(netWatts(4, 0, true)).toBeCloseTo(4.6489, 4);
+    // A 8 km/h andando: a caminhada (acima do limite da LCDA, veja o teste abaixo), 8,2149, e não os 9,7162 da corrida.
+    expect(netWatts(8, 1, false)).toBeCloseTo(8.2149, 4);
+    // Dentro da faixa de transição o passo medido também dispensa a reta: 5,2 km/h correndo, 0,2 × 86,67 × 0,34867.
+    expect(netWatts(5.2, 0, true)).toBeCloseTo(6.0436, 4);
+    expect(netWatts(5.6, 0, false)).toBeCloseTo(4.0708, 4);
+    // `null` vale o mesmo que sem cadência.
+    expect(netWatts(5.6, 0, null)).toBe(netWatts(5.6, 0));
+  });
+
+  it('andando acima de 1,96 m/s (7,056 km/h) vale o gasto por metro do limite, em linha reta com a velocidade', () => {
+    // No limite, no plano: 0,19 + 1,78 × 1,96^0,58 + 0,27 × 1,96⁴ = 6,8045 W/kg, 3,4717 J/kg por metro.
+    // A 1%: 7,2455 no limite.
+    // Abaixo do limite nada muda: 7 km/h (1,9444 m/s) ainda é a LCDA pura.
+    expect(netWatts(7, 0, false)).toBeCloseTo(6.6673, 4);
+    // Acima: o gasto do limite × S ÷ 1,96. 7,1 km/h: 6,8045 × 1,9722 ÷ 1,96 = 6,8469.
+    expect(netWatts(7.1, 0, false)).toBeCloseTo(6.8469, 4);
+    // 8 km/h a 1%: 7,2455 × 2,2222 ÷ 1,96 = 8,2149 (a LCDA extrapolada dava 10,103).
+    expect(netWatts(8, 1, false)).toBeCloseTo(8.2149, 4);
+    // 10 e 22 km/h no plano: 3,4717 × 2,7778 = 9,6435 e 3,4717 × 6,1111 = 21,2157.
+    expect(netWatts(10, 0, false)).toBeCloseTo(9.6435, 4);
+    expect(netWatts(22, 0, false)).toBeCloseTo(21.2157, 4);
+    // Contínua no limite: 7,0559 e 7,0561 km/h ficam a menos de 0,001 W/kg do valor nele.
+    expect(netWatts(7.056, 0, false)).toBeCloseTo(6.8045, 4);
+    expect(Math.abs(netWatts(7.0559, 0, false) - 6.8045)).toBeLessThan(0.001);
+    expect(Math.abs(netWatts(7.0561, 0, false) - 6.8045)).toBeLessThan(0.001);
+    expect(Math.abs(netWatts(7.0561, 5, false) - netWatts(7.0559, 5, false))).toBeLessThan(0.001);
+    // Linear acima do limite: o dobro da velocidade, o dobro do gasto, com ou sem rampa.
+    expect(netWatts(20, 0, false)).toBeCloseTo(2 * netWatts(10, 0, false), 9);
+    expect(netWatts(16, 5, false)).toBeCloseTo(2 * netWatts(8, 5, false), 9);
+    // Nunca passa da corrida no plano (antes, o S⁴ da LCDA levava 10 km/h andando a quase o dobro da corrida).
+    for (const kmh of [7.1, 8, 10, 14, 22]) {
+      expect(netWatts(kmh, 0, false)).toBeLessThan(netWatts(kmh, 0, true));
+    }
+    // 10 km/h correndo no plano: 0,2 × 166,67 × 0,34867 = 11,6222; 22 km/h: 25,5689.
+    expect(netWatts(10, 0, true)).toBeCloseTo(11.6222, 4);
+    expect(netWatts(22, 0, true)).toBeCloseTo(25.5689, 4);
+  });
+
+  it('sem cadência, entre 5,2 e 6 km/h vai em linha reta da caminhada a 5,2 à corrida a 6, sem salto nas pontas', () => {
+    // No plano: de 3,5685 (LCDA a 5,2) a 6,9733 (corrida a 6), 0,8512 a cada 0,2 km/h.
+    expect([5.2, 5.4, 5.6, 5.8, 6].map((kmh) => Math.round(netWatts(kmh, 0) * 1000) / 1000)).toEqual([
+      3.569, 4.42, 5.271, 6.122, 6.973,
+    ]);
+    // A 10%: na metade, (8,1232 + 10,1113) ÷ 2 = 9,1173 (corrida a 6 km/h e 10%: 0,29 × 100 × 0,34867 = 10,1113).
+    expect(netWatts(5.6, 10)).toBeCloseTo(9.1173, 4);
+    // Contínua nas duas pontas: logo depois de 5,2 e logo antes de 6 o valor encosta no da ponta.
+    expect(Math.abs(netWatts(5.2001, 0) - netWatts(5.2, 0))).toBeLessThan(0.001);
+    expect(Math.abs(netWatts(5.9999, 0) - netWatts(6, 0))).toBeLessThan(0.001);
+    expect(Math.abs(netWatts(5.2001, 10) - netWatts(5.2, 10))).toBeLessThan(0.001);
+    expect(Math.abs(netWatts(5.9999, 10) - netWatts(6, 10))).toBeLessThan(0.001);
+    // 5,2 é caminhada e 6 é corrida.
+    expect(netWatts(5.2, 0)).toBe(netWatts(5.2, 0, false));
+    expect(netWatts(6, 0)).toBe(netWatts(6, 0, true));
+  });
 });
 
 it('guarda os batimentos minuto a minuto, só com a lona andando', () => {
@@ -259,6 +343,9 @@ it('separa sessão válida de fragmento e de sessão sem leituras', () => {
 it('rejeita alvos inválidos e perfil incompleto', () => {
   expect(validProfile(profile)).toBe(true);
   expect(validProfile({ ...profile, heightCm: 0 })).toBe(false);
+  // O sexo é opcional; preenchido, tem de ser um dos dois da tabela de referência.
+  expect(validProfile({ ...profile, sex: 'F' })).toBe(true);
+  expect(validProfile({ ...profile, sex: 'X' as never })).toBe(false);
   const structure = { warmup: 5, reps: 1, work: 35, recovery: 0, cooldown: 5 };
   // Não há teto além do que a esteira alcança: 22 km/h e 15%.
   expect(makePlan('Base aeróbica', structure, 22, 15).stages[1]).toMatchObject({ speed: 22, incline: 15 });

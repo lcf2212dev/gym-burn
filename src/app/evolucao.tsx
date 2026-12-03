@@ -1,9 +1,11 @@
 import { Lucide } from '@react-native-vector-icons/lucide';
-import { Redirect } from 'expo-router';
+import { Redirect, useRouter } from 'expo-router';
 import { useState } from 'react';
 import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Card, Kicker } from '@/components/card';
+import { FitnessCard, WeightCard } from '@/components/evolution-cards';
 import { IconKicker, StatusPill } from '@/components/kit';
+import { Segmented } from '@/components/segmented';
 import { UiButton } from '@/components/ui-button';
 import { styles, WorkoutPage } from '@/components/workout-ui';
 import { ZoneMeter } from '@/components/zones/zone-meter';
@@ -18,20 +20,26 @@ import {
   zoneOf,
 } from '@/workouts/briefing';
 import { useWorkout, useWorkoutSession } from '@/workouts/context';
+import { PERIODS, periodWindow, withTypedWeight, type PeriodDays } from '@/workouts/evolution';
+import { fitness, type FitnessPoint } from '@/workouts/fitness';
 import { evidence, levels, type Workout } from '@/workouts/model';
 import { energyKcal, heartProfile } from '@/workouts/physiology';
 import { zoneIndexes } from '@/workouts/week';
 import { formatDecimal, formatDuration } from '@/utils/format';
 
 export default function Evolution() {
+  const router = useRouter();
   const session = useWorkoutSession();
   const profile = useWorkout((s) => s.profile);
   const history = useWorkout((s) => s.history);
+  const weights = useWorkout((s) => s.weights);
   const busy = useWorkout((s) => s.assessing);
   const error = useWorkout((s) => s.error);
   const [count, setCount] = useState(12);
-  // A hora de abertura da tela: é dela que se contam os últimos 21 dias.
-  const [now] = useState(() => Date.now());
+  const [days, setDays] = useState<PeriodDays>(PERIODS[0].days);
+  // A hora de abertura da tela: é dela que se contam os últimos 21 dias e a
+  // janela dos gráficos. Uma pesagem nova a empurra, para cair dentro da janela.
+  const [now, setNow] = useState(() => Date.now());
   if (!profile) return <Redirect href="/perfil" />;
   // As sessões da esteira simulada não entram aqui: o app as descarta ao abrir.
   const list = history.filter((w) => w.source === 'ble');
@@ -45,6 +53,25 @@ export default function Evolution() {
   const hr = heartProfile(profile, list);
   const step = levelStep(latest?.estimate?.level);
   const recent = recentActivity(list, now);
+  const fit = fitness(profile, list);
+  const points = new Map(fit.points.map((p) => [p.id, p]));
+  // Uma pesagem feita no Perfil, com esta tela aberta por baixo, é mais nova que
+  // a hora dela: a janela vai até o registro mais novo, para ele não ficar de fora.
+  const end = Math.max(now, weights.at(-1)?.at ?? 0, fit.points.at(-1)?.at ?? 0);
+  const { from, to } = periodWindow(days, end);
+  /** Grava o peso de hoje pelo mesmo caminho do Perfil; devolve o erro a mostrar, ou `null`. */
+  function saveWeight(text: string) {
+    if (!profile) return null;
+    const next = withTypedWeight(profile, text);
+    if (!next) return 'Confira o peso em kg, de 10 a 500.';
+    try {
+      session.setProfile(next, true);
+    } catch {
+      return 'Falha ao salvar o peso no aparelho.';
+    }
+    setNow(Date.now());
+    return null;
+  }
   return (
     <WorkoutPage
       title="Minha evolução"
@@ -55,6 +82,17 @@ export default function Evolution() {
           label={list.length === 1 ? '1 treino' : list.length + ' treinos'}
         />
       }>
+      <Segmented
+        label="Período dos gráficos"
+        options={PERIODS.map((p) => ({ value: p.days, label: p.label }))}
+        value={days}
+        onChange={(value) => {
+          setDays(value);
+          setNow(Date.now());
+        }}
+      />
+      <FitnessCard fit={fit} sex={profile.sex} from={from} to={to} onProfile={() => router.push('/perfil')} />
+      <WeightCard weights={weights} profileKg={profile.weightKg} from={from} to={to} onSave={saveWeight} />
       <Card hero accent={Neon.violet} style={local.hero}>
         <IconKicker icon="sparkles" color={Neon.violet}>
           Condicionamento estimado pela IA
@@ -110,6 +148,7 @@ export default function Evolution() {
         const rest = restLabel(w);
         const cadence = averageCadence(w);
         const backfilled = w.strap?.backfilledSeconds ?? 0;
+        const point = points.get(w.id);
         return (
           <Card key={w.id} style={local.session}>
             <View style={local.between}>
@@ -135,7 +174,7 @@ export default function Evolution() {
               <Stat value={formatDuration(data.movingSeconds)} label="em movimento" />
               <Stat value={formatDecimal(data.distanceMeters / 1000, 2)} label="km" />
               <Stat value={data.averageBpm ? String(data.averageBpm) : '—'} label="BPM médios" />
-              <Stat value={kcal ? String(kcal) : '—'} label="kcal" />
+              <Stat value={kcal ? String(kcal.total) : '—'} label="kcal" />
             </View>
             <Text style={local.caption}>
               {w.reason}
@@ -143,8 +182,10 @@ export default function Evolution() {
               {rest ? ' · ' + rest : ''}
               {' · ' + formatDecimal(data.averageKmh, 1) + ' km/h e '}
               {formatDecimal(data.averageIncline, 1)}% em média
+              {kcal ? ' · ' + kcal.active + ' kcal acima do repouso' : ''}
               {cadence !== null ? ' · cadência de ' + cadence + ' passos/min' : ''}
               {backfilled > 0 ? ' · ' + backfilled + ' s recuperados da cinta' : ''}
+              {point ? ' · ' + fitnessCaption(point) : ''}
             </Text>
             {w.estimate ? (
               <View style={local.estimate}>
@@ -174,6 +215,15 @@ export default function Evolution() {
       )}
     </WorkoutPage>
   );
+}
+
+/** A condição do treino na linha de resumo; "≈" marca a estimativa aproximada. */
+function fitnessCaption(point: FitnessPoint) {
+  const mark = point.approximate ? '≈' : '';
+  const vo2 = formatDecimal(point.vo2max, 1);
+  return point.score === null
+    ? 'VO₂máx ' + mark + vo2
+    : 'condição ' + mark + point.score + ' (VO₂máx ' + vo2 + ')';
 }
 
 /** Os batimentos do treino, uma coluna por minuto, na cor da zona. Os registros antigos não têm. */

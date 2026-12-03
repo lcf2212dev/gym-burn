@@ -3,7 +3,8 @@ import type { TreadmillSample, TreadmillSnapshot } from '@/treadmill/types';
 import { WorkoutSession } from '../session';
 import { cueKey, pendingAction } from '../guidance';
 import { FATIGUE_TIP } from '../gait';
-import { acsm, currentCue, makePlan, metabolicCost, type Plan, type Profile, type Stage } from '../model';
+import { currentCue, makePlan, metabolicCost, type Plan, type Profile, type Stage, type Workout } from '../model';
+import type { WeightEntry } from '../evolution';
 import { dailyTarget } from '../physiology';
 import { parseReview, plateaus } from '../prompts';
 import { assess, reviewLoad } from '../ai';
@@ -12,10 +13,15 @@ import {
   clearSource,
   deleteWorkout,
   readProfile,
+  readWeights,
   readWorkouts,
+  saveProfile,
+  saveProfileWeighed,
   saveTrackChunk,
+  saveWeights,
   saveWorkout,
 } from '../storage';
+import { dayKey } from '../rest';
 import { TRACK_FLAGS, type TrackChunk } from '../track';
 
 jest.mock('../ai', () => ({ assess: jest.fn(), reviewLoad: jest.fn() }));
@@ -26,6 +32,15 @@ jest.mock('../storage', () => ({
   readProfile: jest.fn(),
   readWorkouts: jest.fn(),
   saveWorkout: jest.fn(),
+  saveProfile: jest.fn(),
+  // O perfil e a pesagem do dia, gravados juntos.
+  saveProfileWeighed: jest.fn(),
+  // O registro de peso: o que `setup` mandar ler e a semente gravada quando ele vem vazio.
+  readWeights: jest.fn(() => []),
+  saveWeights: jest.fn(),
+  // A prontidão do dia, medida parado.
+  readReadiness: jest.fn(() => []),
+  saveReadiness: jest.fn(),
   // A trilha por segundo: fora do registro do treino, gravada no checkpoint.
   pruneTracks: jest.fn(),
   saveTrackChunk: jest.fn(),
@@ -37,10 +52,15 @@ type Reply = Awaited<ReturnType<typeof reviewLoad>>;
 const T0 = 1_800_000_000_000;
 
 // 36 anos: máxima estimada de 184. Em "Base aeróbica", faixa de 101 a 120 BPM.
-function setup(profile: Profile = { age: 36, weightKg: 75, heightCm: 175 }) {
+// `history` são os treinos e `weights` o registro de peso que a abertura lê do banco.
+function setup(
+  profile: Profile = { age: 36, weightKg: 75, heightCm: 175 },
+  { history = [], weights = [] }: { history?: Workout[]; weights?: WeightEntry[] } = {},
+) {
   jest.useFakeTimers({ now: T0 });
   jest.mocked(readProfile).mockReturnValue(profile);
-  jest.mocked(readWorkouts).mockReturnValue([]);
+  jest.mocked(readWorkouts).mockReturnValue(history);
+  jest.mocked(readWeights).mockReturnValue(weights);
   // Sem rede ou sem chave: a revisão segue com a conta do app.
   jest.mocked(reviewLoad).mockRejectedValue(new Error('Configure a chave DeepSeek em Perfil.'));
   const snapshot = {
@@ -269,8 +289,9 @@ it('encerra o guia uma vez, guarda o treino e não consulta a IA sem leituras', 
   expect(saveWorkout).toHaveBeenCalledWith(
     expect.objectContaining({ estimate: null, reason: 'Duração concluída' }),
   );
-  // 5 min a 5 km/h no plano custam 3,38 METs: 16,9 MET·min × 0,0175 × 75 kg.
-  expect(coach(session)).toBe('Treino encerrado · cerca de 22 kcal');
+  // 5 min a 5 km/h no plano custam 3,3483 W/kg acima do repouso (LCDA): × 300 s × 75 kg ÷ 4184 = 18,0 kcal.
+  // O repouso (Mifflin-St Jeor sem o sexo, 36 anos, 75 kg, 175 cm: 1585,75 kcal/dia) em 5 min: × 300 ÷ 86400 = 5,5.
+  expect(coach(session)).toBe('Treino encerrado · cerca de 24 kcal, 18 acima do repouso');
   await flush();
   expect(assess).not.toHaveBeenCalled();
   expect(reviewLoad).not.toHaveBeenCalled();
@@ -1085,12 +1106,15 @@ it('as kcal seguem o passo que a cadência mede, na mesma velocidade; sem cadên
     // Treino livre a 6,5 km/h e 1%: começa sozinho com a lona andando.
     await strap(121, 6.5, 120, 1, () => {}, cadenceSpm === undefined ? undefined : () => ({ cadenceSpm }));
     const { totals } = session.snapshot().active!;
-    return totals.metMs! / totals.movingMs;
+    // J/kg por segundo em movimento: o gasto médio acima do repouso, em W/kg.
+    return (totals.netJoules! * 1000) / totals.movingMs;
   };
-  expect(await perMs(160)).toBeCloseTo(acsm(6.5, 1, true), 6);
-  // A mesma lona, andando: a equação de caminhada, bem abaixo.
-  expect(await perMs(125)).toBeCloseTo(acsm(6.5, 1, false), 6);
-  expect(await perMs()).toBeCloseTo(metabolicCost(6.5, 1), 6);
+  // 6,5 km/h a 1% correndo: 0,209 × 108,33 m/min × 20,92 ÷ 60 = 7,8944 W/kg.
+  expect(await perMs(160)).toBeCloseTo(7.8944, 4);
+  // A mesma lona, andando: a LCDA, bem abaixo.
+  expect(await perMs(125)).toBeCloseTo(5.9734, 4);
+  // Sem cadência, 6,5 km/h é corrida.
+  expect(await perMs()).toBeCloseTo(7.8944, 4);
 });
 
 it('fora da lona: liga com 10 s de cadência em zero, segura só os aumentos e tira o BPM das contas', async () => {
@@ -1883,4 +1907,125 @@ it('apagar os dados descarta o registro em curso e a avaliação que ainda não 
   await walk(5, 4, 105);
   expect(saveWorkout).not.toHaveBeenCalled();
   expect(session.snapshot()).toMatchObject({ active: null, history: [] });
+});
+
+describe('registro de peso', () => {
+  const DAY = 24 * 60 * 60 * 1000;
+  const profile: Profile = { age: 36, weightKg: 75, heightCm: 175, sex: 'M' };
+  const entry = (at: number, kg: number): WeightEntry => ({ day: dayKey(at), kg, at });
+  /** Um treino encerrado de outro dia, com o perfil daquele dia. */
+  const past = (at: number, weightKg: number, source: Workout['source'] = 'ble'): Workout => ({
+    id: `w${at}`,
+    started: at,
+    source,
+    profile: { ...profile, weightKg },
+    plan: null,
+    totals: { movingMs: 600000, distanceM: 800, inclineMs: 0, inclineDurationMs: 0, bpmCount: 0, bpmSum: 0, peakBpm: 0 },
+    ended: at + 600000,
+    reason: 'Encerrado no app',
+    estimate: null,
+  });
+  // O que já estava gravado: duas pesagens de outros dias, a última no peso do perfil.
+  const saved = [entry(T0 - 9 * DAY, 76.4), entry(T0 - 2 * DAY, 75)];
+  const dbDown = () =>
+    jest.mocked(readWeights).mockImplementationOnce(() => {
+      throw new Error('database is locked');
+    });
+
+  it('a abertura com registro gravado usa o que foi lido e não grava semente', () => {
+    // Os treinos dariam outra semente: a do banco é que vale.
+    const { session } = setup(profile, { weights: saved, history: [past(T0 - 20 * DAY, 80)] });
+    expect(readWeights).toHaveBeenCalledTimes(1);
+    expect(session.snapshot().weights).toEqual(saved);
+    expect(saveWeights).not.toHaveBeenCalled();
+    expect(saveProfileWeighed).not.toHaveBeenCalled();
+  });
+
+  it('a abertura com registro vazio cria a semente pelos treinos e pelo perfil e a grava', () => {
+    const history = [
+      past(T0 - 3 * DAY, 76.5),
+      // A esteira simulada não conta, e repetir o peso não é pesar de novo.
+      past(T0 - 4 * DAY, 70, 'demo'),
+      past(T0 - 6 * DAY, 78),
+      past(T0 - 10 * DAY, 78),
+    ];
+    const { session } = setup(profile, { history });
+    // Das mudanças nos treinos e, por fim, o peso do perfil, que é outro, com a data de agora.
+    const seed = [entry(T0 - 10 * DAY, 78), entry(T0 - 3 * DAY, 76.5), entry(T0, 75)];
+    expect(saveWeights).toHaveBeenCalledTimes(1);
+    expect(saveWeights).toHaveBeenCalledWith(seed);
+    expect(session.snapshot().weights).toEqual(seed);
+  });
+
+  it('a abertura com o banco falhando ao ler o registro deixa o registro vazio e a sessão abre', async () => {
+    dbDown();
+    const { session, walk } = setup(profile, { weights: saved });
+    expect(session.snapshot()).toMatchObject({ weights: [], profile, error: '' });
+    expect(saveWeights).not.toHaveBeenCalled();
+    // O treino segue sem o gráfico do peso.
+    await walk(5, 4, 105);
+    expect(session.snapshot().active).not.toBeNull();
+  });
+
+  it('mudar o peso no perfil grava o perfil com a pesagem de hoje', () => {
+    const { session } = setup(profile, { weights: saved });
+    const lighter = { ...profile, weightKg: 74.2 };
+    session.setProfile(lighter);
+    expect(saveProfileWeighed).toHaveBeenCalledTimes(1);
+    expect(saveProfileWeighed).toHaveBeenCalledWith(lighter, entry(T0, 74.2));
+    expect(saveProfile).not.toHaveBeenCalled();
+    expect(session.snapshot()).toMatchObject({ profile: lighter, weights: [...saved, entry(T0, 74.2)] });
+  });
+
+  it('"Registrar peso" com o mesmo peso conta como pesagem do dia', () => {
+    const { session } = setup(profile, { weights: saved });
+    session.setProfile({ ...profile }, true);
+    expect(saveProfileWeighed).toHaveBeenCalledWith(profile, entry(T0, 75));
+    expect(saveProfile).not.toHaveBeenCalled();
+    expect(session.snapshot().weights).toEqual([...saved, entry(T0, 75)]);
+  });
+
+  it('com o registro vazio, salvar o perfil já é a primeira pesagem, mesmo sem mudar o peso', () => {
+    // O banco falhou na abertura: o registro em memória ficou vazio.
+    dbDown();
+    const { session } = setup(profile, { weights: saved });
+    const older = { ...profile, age: 37 };
+    session.setProfile(older);
+    expect(saveProfileWeighed).toHaveBeenCalledWith(older, entry(T0, 75));
+    expect(saveProfile).not.toHaveBeenCalled();
+    expect(session.snapshot().weights).toEqual([entry(T0, 75)]);
+  });
+
+  it('trocar só a idade ou o sexo com registro existente grava só o perfil, sem pesagem', () => {
+    const { session } = setup(profile, { weights: saved });
+    const older = { ...profile, age: 37 };
+    session.setProfile(older);
+    const other = { ...older, sex: 'F' as const };
+    session.setProfile(other);
+    expect(saveProfile).toHaveBeenCalledTimes(2);
+    expect(saveProfile).toHaveBeenNthCalledWith(1, older);
+    expect(saveProfile).toHaveBeenNthCalledWith(2, other);
+    expect(saveProfileWeighed).not.toHaveBeenCalled();
+    expect(session.snapshot()).toMatchObject({ profile: other, weights: saved });
+  });
+
+  it('duas pesagens no mesmo dia ficam como uma só, a última', () => {
+    const { session } = setup(profile, { weights: saved });
+    session.setProfile({ ...profile, weightKg: 74.5 }, true);
+    jest.advanceTimersByTime(10 * 60 * 1000);
+    const later = Date.now();
+    expect(dayKey(later)).toBe(dayKey(T0));
+    session.setProfile({ ...profile, weightKg: 74.1 }, true);
+    expect(saveProfileWeighed).toHaveBeenCalledTimes(2);
+    expect(saveProfileWeighed).toHaveBeenLastCalledWith({ ...profile, weightKg: 74.1 }, entry(later, 74.1));
+    expect(session.snapshot().weights).toEqual([...saved, entry(later, 74.1)]);
+  });
+
+  it('apagar os dados zera o registro de peso', () => {
+    const { session } = setup(profile, { weights: saved });
+    expect(session.snapshot().weights).toHaveLength(2);
+    session.reset();
+    expect(clearData).toHaveBeenCalledTimes(1);
+    expect(session.snapshot().weights).toEqual([]);
+  });
 });
