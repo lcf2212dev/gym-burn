@@ -48,6 +48,16 @@ export const DEFAULT_CARRY_BPM = 2;
  * que a série de tiros de 2 min com 1 min leve chega à faixa.
  */
 export const SHORT_RECOVERY_CARRY_BPM = 5;
+/**
+ * Com a pausa planejada curta, quanto do acúmulo de um tiro para o seguinte se
+ * repete no tiro depois dele. A série se aproxima de um patamar: no VO₂máx de
+ * 01/12 (8 × 2 min com 1 min leve) os tiros na mesma carga terminaram em 143,
+ * 148 e 148 BPM, e depois em 164, 164, 168 e 168. Pela reta (o acúmulo vezes
+ * os tiros que faltam), o 1º tiro, 32 bpm abaixo do teto, previa o último no
+ * teto, e a carga só subiu no 4º. Descontada a carga, o acúmulo do 1º ao 8º
+ * tiro foi de uns 12 a 17 bpm, cerca de 3 vezes o do 1º para o 2º.
+ */
+export const SHORT_RECOVERY_CARRY_DECAY = 0.7;
 /** O maior corte da decisão, em METs: a carga do próximo bloco não muda mais que isto de uma vez. */
 const NEXT_BLOCK_MAX_METS = 1;
 /**
@@ -134,6 +144,19 @@ export function carryBpm(plan: Plan, ends: BlockEnd[], rest: number | null, fall
   return Math.max(0, recent.reduce((n, d) => n + d, 0) / recent.length);
 }
 
+/**
+ * Quanto o BPM do fim ainda sobe até o último dos `blocks` blocos que faltam,
+ * na mesma carga, a partir do acúmulo de um bloco para o seguinte (`carry`).
+ * Com a pausa longa é a reta, o acúmulo vezes os blocos: superestima, o que só
+ * deixa o aumento mais raro. Com a pausa curta (`fading`) cada acúmulo é
+ * `SHORT_RECOVERY_CARRY_DECAY` do anterior, e a soma nunca passa de 3,3 vezes
+ * o primeiro; para um bloco só, as duas contas dão o próprio acúmulo.
+ */
+export function carryAhead(carry: number, blocks: number, fading: boolean) {
+  if (!fading) return carry * blocks;
+  return (carry * (1 - SHORT_RECOVERY_CARRY_DECAY ** blocks)) / (1 - SHORT_RECOVERY_CARRY_DECAY);
+}
+
 /** O alívio baixou a carga (o nome não basta: o aumento de uma corrida com rampa antiga baixa a rampa). */
 function eased(c: Change) {
   if (c.from && c.to) return metabolicCost(...c.to) < metabolicCost(...c.from);
@@ -189,8 +212,8 @@ export type NextBlock = {
  * `tail`). A previsão para o fim do próximo bloco na mesma carga é esse BPM
  * mais o acúmulo (`carryBpm`). Acima de teto − 1, a carga desce o bastante
  * para a previsão voltar a teto − 3, até 1 MET. Para subir, a previsão é a do
- * fim do último bloco (o BPM do fim mais o acúmulo vezes os blocos que
- * faltam): mais de 3 bpm abaixo do teto,
+ * fim do último bloco (o BPM do fim mais o acúmulo dos blocos que faltam, veja
+ * `carryAhead`): mais de 3 bpm abaixo do teto,
  * ela sobe o que couber com a margem de `raiseMargin`, até 1 MET, se o bloco
  * (e o começo da recuperação) não teve leitura acima do teto, nenhum bloco da
  * sessão teve corte da trava e a pessoa não saiu da lona; é o único caminho de
@@ -267,10 +290,11 @@ export function nextBlockLoad(input: NextBlockInput): NextBlock | null {
   const predicted = Math.round(end.bpm + carry);
   // Para subir a carga vale o fim do ÚLTIMO bloco, e não só o do próximo: o
   // acúmulo se repete a cada bloco que falta, e uma carga que cabe no próximo
-  // pode passar do teto três tiros depois. A reta superestima (o acúmulo perde
-  // força perto do teto), o que só deixa o aumento mais raro.
+  // pode passar do teto três tiros depois. Com a pausa longa vale a reta, que
+  // superestima (o acúmulo perde força perto do teto) e só deixa o aumento
+  // mais raro; com a pausa curta, o acúmulo que perde força (`carryAhead`).
   const blocksLeft = effortIndexes(plan).filter((i) => i > index).length;
-  const predictedLast = Math.round(end.bpm + carry * blocksLeft);
+  const predictedLast = Math.round(end.bpm + carryAhead(carry, blocksLeft, shortRest));
   const since = startOf(plan, index) - RELIEF_SETTLE_SECONDS;
   const settling = input.changes.some(
     (c) => c.stage === index - 1 && c.by !== 'bloco' && eased(c) && c.second >= since,

@@ -14,6 +14,7 @@ import type { TreadmillSample } from '@/treadmill/types';
 import {
   MAX_REDUCE_BPM,
   RELIEF_SETTLE_SECONDS,
+  SETTLED_SECONDS,
   SHORT_BLOCK_SECONDS,
   URGENT_EXCESS_BPM,
   type Features,
@@ -57,7 +58,7 @@ import {
 } from './physiology';
 import { describe, sessionMinutes, zones, type Session } from './week';
 
-export const PROMPT_VERSION = '13';
+export const PROMPT_VERSION = '14';
 export type Prompt = { system: string; user: object };
 
 const round1 = (n: number) => Math.round(n * 10) / 10;
@@ -446,6 +447,28 @@ export function historyItem(w: Workout, now: number) {
 /** As 6 sessões válidas mais recentes. Fragmentos de segundos ficam de fora. */
 export const recentValid = (history: Workout[]) => history.filter(validSession).slice(0, 6);
 
+/** Até quando uma sessão do tipo de hoje, mais antiga que as 6 recentes, ainda serve de referência. */
+const SAME_GOAL_MAX_DAYS = 28;
+
+/**
+ * As sessões que o plano de hoje recebe: as 6 válidas mais recentes e, quando
+ * nenhuma delas é do tipo de hoje, também a última desse tipo, de até 4
+ * semanas atrás. Treinando todo dia a semana tem 7 sessões e uma recuperação
+ * só: na recuperação seguinte a anterior já é a 7ª, e sem ela a conta parte de
+ * um treino forte da véspera, 60 bpm ou mais acima do alvo. Em 02/12 a reta
+ * levou dos 164 BPM do VO₂máx de 01/12 aos 98 do dia e deu 3 km/h; a pessoa
+ * andou a 4,5 km/h quase o treino inteiro, com 102 BPM, dentro da faixa.
+ */
+export function planHistory(history: Workout[], goal: string, now: number) {
+  const valid = history.filter(validSession);
+  const recent = valid.slice(0, 6);
+  if (recent.some((w) => w.plan?.goal === goal)) return recent;
+  const same = valid
+    .slice(6)
+    .find((w) => w.plan?.goal === goal && now - w.started <= SAME_GOAL_MAX_DAYS * 86400000);
+  return same ? [...recent, same] : recent;
+}
+
 // --- Plano do dia ----------------------------------------------------------
 
 const PLAN = `Você escolhe a carga (velocidade e inclinação) dos blocos de esforço do treino de esteira de hoje. A sessão do dia, a estrutura e a faixa de frequência cardíaca vêm do plano semanal da pessoa e não mudam: sua tarefa é achar a carga que leva o BPM do fim dos blocos de esforço para o alvo da sessão. Nas sessões de esforço o alvo é o alto da faixa: a pessoa quer treinar o mais perto possível do teto, sem passar dele. Na recuperação ativa a faixa é um teto a não passar, e o alvo fica na parte de baixo dela. A pessoa caminha até ${br(WALK_TOP_KMH)} km/h e só corre a partir de ${RUN_FROM_KMH} km/h: entre esses dois valores não existe carga válida. Correndo, a rampa não passa de ${RUN_MAX_INCLINE_PERCENT}%. Ela prefere subir a rampa a correr: a caminhada a ${br(WALK_TOP_KMH)} km/h sobe a rampa até ${MAX_INCLINE_PERCENT}% (${br(rampTopMets())} METs), e a corrida só entra para um custo maior que esse. A esteira é ajustada à mão no painel pela própria pessoa; o app só orienta. Ele acompanha os batimentos (o tempo todo com a cinta no peito, ou a cada 3 minutos pelo sensor de mão da esteira) e ajusta a carga durante o treino: sobe aos poucos até o alto da faixa e alivia quando o BPM passa do teto. Num bloco longo a frequência cardíaca sobe aos poucos na mesma carga, e por isso o fim do bloco pede menos carga que o começo: a carga que você escolhe é a de partida.
@@ -455,7 +478,7 @@ ENTRADA (json)
 - profile: age (anos).
 - hr: restBpm (FC de repouso em uso, já pronta para a conta: com 3 ou mais medidas feitas parado, com a cinta, antes de ligar a lona, entre as 5 últimas, é a mediana delas; senão, é a menor das 5 últimas, em que uma medida feita parado vale como está e uma lida no primeiro minuto já andando entra com 15 bpm a menos; não desconte nada dela; null se nunca medida), restSource ("parado" ou "andando": de que tipo de medida restBpm saiu; null se nunca medida), maxBpm (FC máxima estimada) e maxSource ("idade" = 220 − idade; "IA" = previsão das avaliações anteriores).
 - session: a sessão de hoje. goal (nome), structure (aquecimento, blocos de esforço e trechos leves), minutes, zone (objective = nome da intensidade; low e high = faixa de BPM dos blocos de esforço) e aim (o alvo dentro da faixa: bpm = o BPM a buscar no fim dos blocos de esforço; low e high = o trecho da faixa em que a carga de uma sessão anterior já acertou o alvo).
-- recent: até 6 sessões válidas mais recentes, da mais nova para a mais antiga. Cada uma traz daysAgo (0 = menos de 24 h), goal, plannedMinutes, movingMinutes, completionPercent, work, plateaus, zone e position (work.bpmEnd em relação à faixa daquela sessão), recoveryDrops, reductions (reduções de carga feitas pelo app com o BPM ${FORCED_REDUCTION_BPM} ou mais acima do teto da faixa; os alívios menores, de rotina para quem treina junto do teto, não contam), increases (aumentos de carga durante a sessão), restBpm e restSource (a medida de repouso daquela sessão, sem desconto: "parado" = com a lona parada, perto do repouso real; "andando" = lida no primeiro minuto já andando, de 10 a 20 bpm acima do repouso real; null sem medida; hr.restBpm já leva isso em conta), level e endedBy. approximate = true marca as sessões em que work não mede a carga: os registros antigos, em que work traz médias da sessão inteira, e as sessões feitas numa velocidade que o guia não pede (acima de ${br(WALK_TOP_KMH)} e abaixo de ${RUN_FROM_KMH} km/h, ou correndo num bloco cujo alvo era de caminhada), em que mets fica abaixo do esforço real.
+- recent: até 6 sessões válidas mais recentes, da mais nova para a mais antiga; quando nenhuma delas tem o goal de session, vem por último também a sessão mais recente com esse goal, de até ${SAME_GOAL_MAX_DAYS} dias atrás. Cada uma traz daysAgo (0 = menos de 24 h), goal, plannedMinutes, movingMinutes, completionPercent, work, plateaus, zone e position (work.bpmEnd em relação à faixa daquela sessão), recoveryDrops, reductions (reduções de carga feitas pelo app com o BPM ${FORCED_REDUCTION_BPM} ou mais acima do teto da faixa; os alívios menores, de rotina para quem treina junto do teto, não contam), increases (aumentos de carga durante a sessão), restBpm e restSource (a medida de repouso daquela sessão, sem desconto: "parado" = com a lona parada, perto do repouso real; "andando" = lida no primeiro minuto já andando, de 10 a 20 bpm acima do repouso real; null sem medida; hr.restBpm já leva isso em conta), level e endedBy. approximate = true marca as sessões em que work não mede a carga: os registros antigos, em que work traz médias da sessão inteira, e as sessões feitas numa velocidade que o guia não pede (acima de ${br(WALK_TOP_KMH)} e abaixo de ${RUN_FROM_KMH} km/h, ou correndo num bloco cujo alvo era de caminhada), em que mets fica abaixo do esforço real.
 - work, em cada sessão de recent: a carga de referência dos blocos de esforço. kmh e inclinePercent realmente feitos, mets = custo metabólico dessa carga, targetKmh e targetInclinePercent = a carga a repetir, e bpmEnd = o BPM que essa carga deu (null = sem leitura). Quando work traz reference, a sessão foi contínua e gravada minuto a minuto, e o app já escolheu em plateaus o patamar de referência: o primeiro patamar longo (5 minutos ou mais; sem nenhum assim, 3) em que o BPM ficou no alvo daquela sessão ou, se nenhum ficou, o que chegou mais perto. reference.fromMinute é o minuto do bloco em que ele começou e reference.minutes, quanto durou. Quando work traz blockEnds, a sessão teve dois ou mais blocos de esforço e foi gravada minuto a minuto: kmh, inclinePercent, mets e os alvos são a carga medida no fim dos blocos (o último minuto de cada um; entre os blocos, a do meio pelo custo), bpmEnd é o BPM do fim deles, e blockEnds diz quantos blocos entraram. Sem reference nem blockEnds, work é o conjunto dos blocos de esforço: carga média, alvos em que o último bloco terminou e BPM do fim dos blocos.
 - plateaus, em cada sessão de recent (só nas gravadas minuto a minuto): os trechos de 2 minutos ou mais na mesma carga dentro dos blocos de esforço, na ordem em que aconteceram. Cada um traz fromMinute (minuto do bloco em que começou), minutes, kmh, inclinePercent, mets e bpm (BPM típico do trecho). Mostram como a carga e o BPM andaram na sessão. A conta abaixo usa só work, que já resume esses trechos: não refaça a escolha do patamar.
 - loads: as cargas possíveis hoje, da mais leve à mais pesada, cada uma com pace (km/h), grade (%) e mets. mets é o custo metabólico (1 MET = repouso) pelas equações do ACSM: de caminhada abaixo de ${RUN_FROM_KMH} km/h e de corrida a partir de ${RUN_FROM_KMH} km/h. Nenhuma linha fica acima de ${br(WALK_TOP_KMH)} e abaixo de ${RUN_FROM_KMH} km/h, e as de corrida têm rampa de 1%. As de corrida só começam depois da rampa toda da caminhada.
@@ -501,7 +524,7 @@ function planData({ profile, session, history, now }: PlanInput) {
       zone: { objective: session.objective, low, high },
       aim: aimBand({ low, high }, session.objective),
     },
-    recent: recentValid(history).map((w) => historyItem(w, now)),
+    recent: planHistory(history, session.goal, now).map((w) => historyItem(w, now)),
     loads: loadLadder(),
   };
 }
@@ -622,19 +645,42 @@ function pendingRise(rise: number, left: number) {
   return (rise * RISE_DECAY * (1 - RISE_DECAY ** n)) / (1 - RISE_DECAY);
 }
 
+/**
+ * Onde o BPM chega no fim da etapa: o do momento mais o que ele ainda sobe nos
+ * `left` segundos que faltam (`pendingRise`), nunca acima de `maxBpm`; com o
+ * BPM caindo, fica no momento. `null` sem a leitura do momento.
+ *
+ * A subida que perde força é a da FC a caminho do patamar de uma carga. Com a
+ * esteira na mesma carga medida há `SETTLED_SECONDS` ou mais (`steadySeconds`;
+ * `null` = não se sabe), a FC já respondeu a ela: o que sobe em 30 s é
+ * oscilação, e a projeção fica no momento. Na recuperação de 02/12, a 4,5 km/h
+ * do começo ao fim do bloco, o BPM ficou em torno de 102, com quedas de uns 10
+ * bpm por alguns segundos; a volta de cada queda contava como subida, 12 das 85
+ * revisões projetaram o fim acima do teto de 110, e a IA pediu 9 reduções de
+ * 11 a 15 bpm num treino em que nenhuma leitura passou do teto. Uma deriva
+ * lenta que leve o BPM ao teto na mesma carga fica com a trava e com o alívio
+ * pela mediana do minuto, que agem com ele já no teto.
+ */
+export function projectedEndBpm(live: Live | null, left: number, maxBpm: number, steadySeconds: number | null) {
+  if (!live) return null;
+  const settled = steadySeconds !== null && steadySeconds >= SETTLED_SECONDS;
+  const pending = settled ? 0 : pendingRise(Math.max(0, live.rise), left);
+  return Math.min(maxBpm, Math.round(live.bpm + pending));
+}
+
 /** O que a IA pode decidir numa revisão da carga. */
 export const reviewDecisions = ['manter', 'reduzir', 'aumentar'] as const;
 export type ReviewDecision = (typeof reviewDecisions)[number];
 
 const REVIEW = `Você acompanha um treino de esteira em andamento e, a cada 30 segundos, decide se a carga da etapa atual fica como está, é reduzida ou é aumentada. A sessão segue o plano semanal da pessoa: os blocos de esforço têm uma faixa de frequência cardíaca, e a pessoa quer passá-los no alto da faixa (aim), junto do teto (zone.high), sem passar dele. Seu papel é antecipar: reduzir antes de o BPM passar do teto quando a subida e o tempo que falta na etapa indicam que ele vai passar; manter quando o BPM vai terminar a etapa no alvo; aumentar só dentro do limite que o app dá. O teto nunca deve ser buscado com folga negativa: terminar acima de zone.high é o erro mais caro, e terminar 1 ou 2 bpm abaixo do alvo custa pouco.
 
-O app tem uma trava própria: com a cinta no peito, num bloco de esforço, quando o BPM do momento passa do teto ele alivia a carga sozinho, sem consultar você: num tiro (stage.shortBlock), no primeiro segundo acima do teto; num bloco longo, com ${URGENT_EXCESS_BPM} bpm ou mais de excesso, ou com 1 ou 2 bpm de excesso por 15 segundos seguidos (quem está no alvo, junto do teto, oscila 1 ou 2 bpm sem a carga mudar). A trava sempre vence a sua decisão. Quando a mediana do último minuto passa do teto, o app também alivia sem consultar você. Uma boa decisão sua é a que faz a trava não precisar agir. A pessoa ajusta a esteira à mão no painel, e cada mudança interrompe o treino com um aviso sonoro: só mude a carga quando os dados pedirem. O app só consulta você quando há mais de uma decisão em allowed: com só "manter" aceito (etapa leve ou bloco com o BPM abaixo da faixa e a carga sem poder subir), ele segue sem a chamada.
+O app tem uma trava própria: com a cinta no peito, num bloco de esforço, quando o BPM do momento passa do teto ele alivia a carga sozinho, sem consultar você: num tiro (stage.shortBlock), no primeiro segundo acima do teto; num bloco longo, com ${URGENT_EXCESS_BPM} bpm ou mais de excesso, ou com 1 ou 2 bpm de excesso por 15 segundos seguidos (quem está no alvo, junto do teto, oscila 1 ou 2 bpm sem a carga mudar). A trava sempre vence a sua decisão. Quando a mediana do último minuto passa do teto, o app também alivia sem consultar você. Uma boa decisão sua é a que faz a trava não precisar agir. A pessoa ajusta a esteira à mão no painel, e cada mudança interrompe o treino com um aviso sonoro: só mude a carga quando os dados pedirem. O app só consulta você quando há mais de uma decisão em allowed: com só "manter" aceito (a carga sem poder subir e nada a reduzir: now no teto ou abaixo dele e, num bloco de esforço com now na faixa, a projeção sem passar do teto), ele segue sem a chamada.
 
 ENTRADA (json)
 - zone: objective (nome da intensidade), low e high, a faixa de BPM dos blocos de esforço.
 - aim: o alvo dentro da faixa. bpm = o BPM a buscar no fim dos blocos de esforço; low e high = o trecho da faixa em que a carga já está certa. Em recuperação a faixa é um teto a não passar, e o alvo fica na parte de baixo dela.
 - maxBpm: a FC máxima estimada da pessoa.
-- stage: a etapa atual. name; kind ("principal" = bloco de esforço; "leve" = aquecimento, recuperação entre blocos ou volta à calma, em que o BPM vem caindo do bloco anterior e ninguém busca a faixa); targetKmh e targetInclinePercent (os alvos em vigor); secondsInStage e secondsRemaining (numa recuperação entre dois blocos de esforço, com a cinta, o app encurta ou alonga a etapa pelo BPM, e secondsRemaining pode mudar de uma revisão para outra); targetsReached (a esteira está nos dois alvos); secondsAtLoad (há quanto tempo está neles); shortBlock (true = bloco de esforço de até ${SHORT_BLOCK_SECONDS} s, um tiro, em que a FC ainda sobe até o fim e a carga não sobe no meio); laterBlocks (quantos blocos de esforço ainda virão depois deste).
+- stage: a etapa atual. name; kind ("principal" = bloco de esforço; "leve" = aquecimento, recuperação entre blocos ou volta à calma, em que o BPM vem caindo do bloco anterior e ninguém busca a faixa); targetKmh e targetInclinePercent (os alvos em vigor); secondsInStage e secondsRemaining (numa recuperação entre dois blocos de esforço, com a cinta, o app encurta ou alonga a etapa pelo BPM, e secondsRemaining pode mudar de uma revisão para outra); targetsReached (a esteira está nos dois alvos); secondsAtLoad (há quanto tempo está neles); settled (true = a esteira está na mesma velocidade e inclinação medidas há ${SETTLED_SECONDS} s ou mais, nos alvos ou não: a FC já respondeu a essa carga, e o que ela sobe em 30 s é oscilação); shortBlock (true = bloco de esforço de até ${SHORT_BLOCK_SECONDS} s, um tiro, em que a FC ainda sobe até o fim e a carga não sobe no meio); laterBlocks (quantos blocos de esforço ainda virão depois deste).
 - bpm: as leituras de agora, resumidas pelo app.
   - now: o BPM do momento, dos últimos 5 s da cinta: a mediana das leituras dela ou, quando a cinta manda os intervalos entre batimentos e eles concordam com essa mediana em até 10 bpm, o maior entre ela e a mediana dos batimentos (que acompanha uma subida rápida sem o atraso da cinta). Sem essa leitura (sem a cinta, ou com menos de 3 leituras dela nos últimos 5 s), é median.
   - risePer30s: quanto now subiu em relação a 30 s atrás (negativo = caiu). 0 quando ainda não há 30 s de cinta; null sem a leitura do momento.
@@ -642,7 +688,7 @@ ENTRADA (json)
   - trend: "subindo", "estável" ou "caindo"; compara a segunda metade dessas leituras com a primeira.
   - position: now em relação à faixa: "abaixo", "na faixa" ou "acima".
   - belowTopBpm: quantos bpm now está abaixo de zone.high (negativo = acima do teto).
-  - projectedEndBpm: onde o BPM chega no fim da etapa se a subida for perdendo força como a da FC que se aproxima do patamar de uma carga (τ = ${HR_TAU_SECONDS} s): cada trecho de 30 s sobe ${br(round2(RISE_DECAY))} do que subiu o anterior, a partir de risePer30s, até o fim da etapa. É now + risePer30s × r × (1 − rⁿ) ÷ (1 − r), com r = ${br(round2(RISE_DECAY))} e n = secondsRemaining ÷ 30. Por mais longa que seja a etapa, a soma não passa de uns ${br(round1(RISE_DECAY / (1 - RISE_DECAY)))} × risePer30s; nunca passa de maxBpm e, com o BPM caindo, fica em now. null sem a leitura do momento.
+  - projectedEndBpm: onde o BPM chega no fim da etapa se a subida for perdendo força como a da FC que se aproxima do patamar de uma carga (τ = ${HR_TAU_SECONDS} s): cada trecho de 30 s sobe ${br(round2(RISE_DECAY))} do que subiu o anterior, a partir de risePer30s, até o fim da etapa. É now + risePer30s × r × (1 − rⁿ) ÷ (1 − r), com r = ${br(round2(RISE_DECAY))} e n = secondsRemaining ÷ 30. Por mais longa que seja a etapa, a soma não passa de uns ${br(round1(RISE_DECAY / (1 - RISE_DECAY)))} × risePer30s; nunca passa de maxBpm e, com o BPM caindo, fica em now. Com stage.settled true não há subida a caminho de um patamar, e projectedEndBpm é o próprio now. null sem a leitura do momento.
   - projectedOverTopBpm: projectedEndBpm − zone.high. Positivo = a projeção passa do teto antes do fim da etapa. null sem a leitura do momento.
   - endsAboveTop: true quando projectedEndBpm passa de zone.high. null sem a leitura do momento.
   - endsBelowAim: true quando o fim da etapa fica abaixo de aim.low: projectedEndBpm, ou now sem a leitura do momento.
@@ -651,12 +697,12 @@ ENTRADA (json)
 - gait: dois números informativos do passo da pessoa, medidos pela cinta; nenhuma regra abaixo depende deles. cadenceSpm = a cadência do momento, em passos por minuto (mediana dos últimos 10 s; null sem cadência medida). cadenceChangePercent = quanto a cadência média dos últimos 30 s mudou em relação à do primeiro minuto do bloco na mesma velocidade, em % (negativo = passos mais lentos); null fora de um bloco de esforço, sem cadência ou com a velocidade diferente da daquele minuto.
 - blocks: os blocos de esforço já feitos hoje, em ordem, com name, kmh e inclinePercent (a carga em que terminaram), endBpm (BPM do fim do bloco; null sem leitura), peakBpm (maior BPM sustentado no bloco; null sem leitura) e aboveReadings (leituras acima de zone.high). Mostram o acúmulo de um bloco para o outro: num treino de tiros o BPM costuma subir mais depressa a cada tiro, na mesma carga.
 - session: goal, plannedMinutes, elapsedSeconds, restBpm e restSource (a FC de repouso de hoje, sem desconto: com restSource "parado" foi medida com a lona parada, antes do treino, e fica perto do repouso real; com "andando" foi lida no primeiro minuto já andando e fica de 10 a 20 bpm acima dele; os dois null sem leitura), changes (os ajustes de carga já feitos hoje, do mais antigo ao mais novo, com secondsAgo, decision, bpm = o BPM que o motivou, from e to = [km/h, %] de antes e de depois, e by = quem decidiu: "trava", "ia", "app", "bloco" ou "pessoa"; "bloco" é a carga decidida numa recuperação, pelo fim do bloco anterior, para o bloco de esforço que vem depois dela: o ajuste vale para esse bloco, e bpm é o BPM do fim do anterior; com decision "manter carga", a carga em que o bloco anterior terminou passou ao seguinte, mais pesada que a do plano dele, como estava ou já com o corte que a previsão pediu, o que não é aumento nem redução; "pessoa", com decision "adotar carga", é a carga que a pessoa manteve na esteira acima do alvo por 2 minutos ou mais sem o BPM passar do teto, e que passou a ser o alvo: ela já estava nessa carga, e o app não subiu nada), secondsSinceRelief (segundos desde o último alívio de carga feito nesta etapa com o BPM acima do teto; null sem nenhum, ou se a carga subiu depois dele) e reliefSettling (true nos ${RELIEF_SETTLE_SECONDS} s depois desse alívio, em que a FC ainda está respondendo a ele).
-- allowed: as decisões que o app aceita agora. "reduzir" fica de fora com now abaixo de zone.low, e "aumentar", quando a carga não pode subir.
+- allowed: as decisões que o app aceita agora. "reduzir" só entra com now acima de zone.high ou, num bloco de esforço, com now na faixa e endsAboveTop true; "aumentar" fica de fora quando a carga não pode subir.
 - limits: maxReduceBpm e maxRaiseBpm, os maiores ajustes que o app aplica, em bpm. maxRaiseBpm = 0 quando a carga não pode subir.
 
 DECISÕES
 - "manter": a carga fica como está.
-- "reduzir": o app alivia a carga o equivalente a bpm batimentos, pela reta entre carga e frequência cardíaca da pessoa, até o mínimo que a etapa permite. O corte parte da carga que a esteira mede: se a pessoa ainda não fez o corte anterior, o alvo pode já ser mais leve que o novo, e aí nada muda. Só aparece em allowed com now na faixa ou acima dela.
+- "reduzir": o app alivia a carga o equivalente a bpm batimentos, pela reta entre carga e frequência cardíaca da pessoa, até o mínimo que a etapa permite. O corte parte da carga que a esteira mede: se a pessoa ainda não fez o corte anterior, o alvo pode já ser mais leve que o novo, e aí nada muda. Só aparece em allowed com now acima do teto ou, num bloco de esforço, com now na faixa e a projeção acima do teto.
 - "aumentar": o app sobe a carga o equivalente a bpm batimentos, nunca mais que limits.maxRaiseBpm. Só aparece em allowed quando a carga pode subir.
 
 COMO DECIDIR
@@ -691,6 +737,11 @@ export type ReviewInput = {
   maxRaiseBpm: number;
   /** Segundos desde o último alívio de carga; `null` sem nenhum. */
   sinceRelief: number | null;
+  /**
+   * Há quantos segundos a esteira está na mesma carga medida, nos alvos ou não
+   * (veja `projectedEndBpm`). Ausente ou `null` quando não se sabe.
+   */
+  steadySeconds?: number | null;
   /**
    * O passo da pessoa, informativo: a cadência do momento (passos/min) e
    * quanto a média de 30 s mudou desde o primeiro minuto do bloco na mesma
@@ -738,8 +789,8 @@ export function reviewPrompt(i: ReviewInput): Prompt {
   const rise = i.live?.rise ?? null;
   const aim = aimBand(zone, zone.objective);
   // A projeção não desce: com o BPM caindo, ela fica no momento.
-  const projected =
-    rise === null ? null : Math.min(maxBpm, Math.round(now + pendingRise(Math.max(0, rise), i.left)));
+  const steady = i.steadySeconds ?? null;
+  const projected = projectedEndBpm(i.live, i.left, maxBpm, steady);
   const end = Math.max(now, projected ?? now);
   const reduceToAim =
     end > aim.high
@@ -775,6 +826,7 @@ export function reviewPrompt(i: ReviewInput): Prompt {
         secondsRemaining: i.left,
         targetsReached: i.load.reached,
         secondsAtLoad: Math.round(i.load.secondsAtLoad),
+        settled: steady !== null && steady >= SETTLED_SECONDS,
         shortBlock: !!i.load.short,
         laterBlocks: stages.slice(i.index + 1).filter((s) => !s.measure).length,
       },

@@ -25,9 +25,11 @@ import {
   parseAssess,
   parsePlan,
   parseReview,
+  planHistory,
   planProcedure,
   planPrompt,
   plateaus,
+  projectedEndBpm,
   PROMPT_VERSION,
   reviewDecisions,
   reviewPrompt,
@@ -193,7 +195,7 @@ it('o plano recebe a sessão do dia, a faixa, as sessões válidas e a escada de
   expect(user.loads.find((r) => r.pace >= 6)).toEqual({ pace: 9.5, grade: 1, mets: 10.5 });
   // O prompt já não fala em leitura só de 3 em 3 minutos: com a cinta ela é contínua.
   expect(system).toContain('o tempo todo com a cinta no peito');
-  expect(PROMPT_VERSION).toBe('13');
+  expect(PROMPT_VERSION).toBe('14');
   // Vão até 6 sessões válidas, e não mais 5.
   const seven = [1, 2, 3, 4, 5, 6, 7].map((days) => done(days));
   expect(data(base, seven).recent.map((r) => r.daysAgo)).toEqual([1, 2, 3, 4, 5, 6]);
@@ -229,6 +231,35 @@ it('a conta do plano repete a carga que ficou junto do teto da faixa e recalcula
   // Em recuperação a faixa inteira serve: 100 BPM, dentro de 90–108, repete a carga.
   const easy = done(2, 100, 92, { ...planAt(4.5, 0), goal: 'Recuperação ativa', objective: 'Recuperação', zone: zones['Recuperação'] });
   expect(planProcedure(data(sessions.recovery, [easy]))).toEqual({ pace: 4.5, grade: 0, repeat: true });
+});
+
+it('o plano recebe também a última sessão do tipo de hoje, de até 28 dias, quando nenhuma das 6 recentes é dele', () => {
+  // Uma recuperação ativa a 4,5 km/h e plana, com 100 BPM, dentro da faixa de 90 a 108.
+  const recovery: Plan = { ...planAt(4.5, 0), goal: 'Recuperação ativa', objective: 'Recuperação', zone: zones['Recuperação'] };
+  const easy = (daysAgo: number) => done(daysAgo, 100, 92, recovery);
+  // Seis sessões de base aeróbica, mais pesadas, de 1 a 6 dias atrás.
+  const six = [1, 2, 3, 4, 5, 6].map((days) => done(days));
+  const goals = (history: Workout[]) =>
+    data(sessions.recovery, history).recent.map((r) => [r.daysAgo, r.goal]);
+  // A recuperação da semana anterior é a 7ª sessão: vem por último, depois das 6.
+  expect(goals([...six, easy(7)])).toEqual([
+    ...[1, 2, 3, 4, 5, 6].map((days) => [days, 'Base aeróbica']),
+    [7, 'Recuperação ativa'],
+  ]);
+  // Entre duas mais antigas do mesmo tipo, vem a mais recente.
+  expect(goals([...six, easy(9), easy(12)]).at(-1)).toEqual([9, 'Recuperação ativa']);
+  // 28 dias ainda servem; com mais que isso, ela fica de fora.
+  expect(goals([...six, easy(28)])).toHaveLength(7);
+  expect(goals([...six, easy(29)])).toEqual([1, 2, 3, 4, 5, 6].map((days) => [days, 'Base aeróbica']));
+  // Com uma do tipo de hoje entre as 6, só elas vão, mesmo havendo outra mais antiga.
+  const mixed = [done(1), done(2), easy(3), done(4), done(5), done(6), easy(8)];
+  expect(planHistory(mixed, 'Recuperação ativa', NOW)).toEqual(mixed.slice(0, 6));
+  // Nas outras sessões nada muda: com as 6 recentes de base aeróbica, a 7ª não vem.
+  expect(planHistory([...six, done(7)], 'Base aeróbica', NOW)).toEqual(six);
+  // A conta do plano parte dessa referência: com o BPM dela na faixa, repete a carga. Sem ela, a
+  // carga sairia da reta das sessões fortes.
+  expect(planProcedure(data(sessions.recovery, [...six, easy(7)]))).toEqual({ pace: 4.5, grade: 0, repeat: true });
+  expect(planProcedure(data(sessions.recovery, [...six, easy(29)]))).toMatchObject({ repeat: false });
 });
 
 it('uma referência que terminou entre 5,2 e 6 km/h não é repetida: a carga sai da reta', () => {
@@ -761,7 +792,67 @@ it('o treino de 24/11: a projeção tem horizonte curto, e com o BPM abaixo da f
   expect(system).toContain('τ = 60 s');
   expect(system).toContain('Reduza se position é "acima", ou se position é "na faixa", endsAboveTop é true e a série não mostra a subida perdendo força.');
   expect(system).toContain('Uma decisão fora de allowed nunca vale');
-  expect(PROMPT_VERSION).toBe('13');
+  expect(PROMPT_VERSION).toBe('14');
+});
+
+it('a projeção do fim da etapa fica no BPM do momento com a esteira na mesma carga há 4 minutos ou mais', () => {
+  // Sem a leitura do momento não há projeção.
+  expect(projectedEndBpm(null, 600, 179, null)).toBeNull();
+  // Subindo 3 em 30 s, com 1368 s pela frente: a subida que perde força soma 5 bpm.
+  expect(projectedEndBpm({ bpm: 134, rise: 3 }, 1368, 179, null)).toBe(139);
+  expect(projectedEndBpm({ bpm: 134, rise: 3 }, 1368, 179, 239)).toBe(139);
+  // Na mesma carga medida há 240 s ou mais, a FC já respondeu a ela: a subida é oscilação.
+  expect(projectedEndBpm({ bpm: 134, rise: 3 }, 1368, 179, 240)).toBe(134);
+  expect(projectedEndBpm({ bpm: 134, rise: 3 }, 1368, 179, 900)).toBe(134);
+  // Com pouco tempo pela frente a subida soma pouco: 3 bpm por 140 s dão 4.
+  expect(projectedEndBpm({ bpm: 162, rise: 3 }, 140, 180, 0)).toBe(166);
+  // Nunca passa da FC máxima e, com o BPM caindo, fica no momento.
+  expect(projectedEndBpm({ bpm: 170, rise: 20 }, 600, 179, 60)).toBe(179);
+  expect(projectedEndBpm({ bpm: 120, rise: -3 }, 600, 179, 60)).toBe(120);
+});
+
+it('a revisão diz se a carga está assentada, e aí a projeção é o BPM do momento', () => {
+  // Base aeróbica de 45 min com a FC máxima de 179: faixa de 116 a 134, alvo de 131 a 134.
+  const plan: Plan = {
+    ...makePlan('Base aeróbica', { warmup: 5, reps: 1, work: 35, recovery: 0, cooldown: 5 }, 5.2, 2.5),
+    objective: 'Base aeróbica',
+    zone: zones['Base aeróbica'],
+  };
+  const w = newWorkout(profile, 'ble', plan, { rest: null, max: 179, maxSource: 'IA' });
+  const zone = dailyTarget(plan, profile, w.hr);
+  const features = pulseFeatures([{ bpm: 133, at: 0, kmh: 5.2, incline: 2.5 }], zone)!;
+  const load = { stage: plan.stages[1], easy: false, reached: true, secondsAtLoad: 600, closing: false, short: false };
+  const at = (steadySeconds?: number | null) =>
+    reviewPrompt({
+      workout: w,
+      index: 1,
+      left: 1368,
+      load,
+      features,
+      live: { bpm: 133, rise: 3 },
+      samples: [],
+      now: 0,
+      allowed: ['manter', 'reduzir'],
+      maxRaiseBpm: 0,
+      sinceRelief: null,
+      steadySeconds,
+    }).user as { stage: Record<string, unknown>; bpm: Record<string, unknown> };
+  // Na mesma carga medida há 4 minutos: a subida de 3 em 30 s é oscilação, e o fim fica nos 133.
+  expect(at(240)).toMatchObject({
+    stage: { settled: true },
+    bpm: { now: 133, risePer30s: 3, projectedEndBpm: 133, projectedOverTopBpm: -1, endsAboveTop: false, reduceToAimBpm: null },
+  });
+  // Um segundo antes, ou sem saber desde quando, a mesma subida ainda leva o fim acima do teto.
+  for (const steady of [239, null, undefined])
+    expect(at(steady)).toMatchObject({
+      stage: { settled: false },
+      bpm: { projectedEndBpm: 138, projectedOverTopBpm: 4, endsAboveTop: true },
+    });
+  // O texto explica o campo e a regra nova do "reduzir".
+  const { system } = reviewPrompt({ workout: w, index: 1, left: 1368, load, features, live: { bpm: 133, rise: 3 }, samples: [], now: 0, allowed: ['manter', 'reduzir'], maxRaiseBpm: 0, sinceRelief: null });
+  expect(system).toContain('settled (true = a esteira está na mesma velocidade e inclinação medidas há 240 s ou mais');
+  expect(system).toContain('Com stage.settled true não há subida a caminho de um patamar, e projectedEndBpm é o próprio now.');
+  expect(system).toContain('"reduzir" só entra com now acima de zone.high ou, num bloco de esforço, com now na faixa e endsAboveTop true');
 });
 
 it('a origem do repouso vai nos três prompts, para a IA não descontar duas vezes', () => {
