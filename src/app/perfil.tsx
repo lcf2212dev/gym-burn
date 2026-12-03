@@ -3,14 +3,20 @@ import { useEffect, useState } from 'react';
 import { Alert, Keyboard, StyleSheet, Text, TextInput, View, type TextInputProps } from 'react-native';
 import { Card, Kicker } from '@/components/card';
 import { Divider, IconKicker, ListRow, StatusPill } from '@/components/kit';
+import { Segmented } from '@/components/segmented';
 import { UiButton } from '@/components/ui-button';
 import { Field, styles, WorkoutPage } from '@/components/workout-ui';
 import { Colors, Metric, Neon, NumeralType, TitleType, ZoneColors, neonGlow } from '@/constants/theme';
 import { useStrap } from '@/heart/strap-context';
 import { hasApiKey, saveApiKey } from '@/workouts/ai';
-import { validProfile } from '@/workouts/model';
+import { validProfile, type Profile, type Sex } from '@/workouts/model';
 import { heartProfile } from '@/workouts/physiology';
 import { useWorkout, useWorkoutSession } from '@/workouts/context';
+
+const SEXES = [
+  { value: 'M', label: 'Masculino' },
+  { value: 'F', label: 'Feminino' },
+] as const satisfies readonly { value: Sex; label: string }[];
 
 export default function ProfileScreen() {
   const router = useRouter();
@@ -21,6 +27,7 @@ export default function ProfileScreen() {
   const [age, setAge] = useState(profile?.age.toString() ?? '');
   const [weight, setWeight] = useState(profile?.weightKg.toString().replace('.', ',') ?? '');
   const [height, setHeight] = useState(profile?.heightCm.toString() ?? '');
+  const [sex, setSex] = useState<Sex | undefined>(profile?.sex);
   const [key, setKey] = useState('');
   const [configured, setConfigured] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -34,10 +41,12 @@ export default function ProfileScreen() {
   // As demonstrações têm histórico próprio e não entram na frequência real.
   const hr = profile && heartProfile(profile, history.filter((w) => w.source === 'ble'));
   function save() {
-    const p = {
+    // O sexo é opcional: sem ele, o perfil vai sem a chave, como os gravados antes dele.
+    const p: Profile = {
       age: Number(age),
       weightKg: Number(weight.replace(',', '.')),
       heightCm: Number(height.replace(',', '.')),
+      ...(sex ? { sex } : {}),
     };
     if (!validProfile(p)) {
       setError('Confira idade em anos, peso em kg e altura em cm.');
@@ -55,7 +64,7 @@ export default function ProfileScreen() {
   function erase() {
     Alert.alert(
       'Apagar perfil e treinos?',
-      'Perfil, histórico de treinos, medidas de prontidão, plano do dia e diário da IA serão apagados deste celular. A chave da DeepSeek e a cinta pareada continuam salvas.',
+      'Perfil, registro de peso, histórico de treinos, medidas de prontidão, plano do dia e diário da IA serão apagados deste celular. A chave da DeepSeek e a cinta pareada continuam salvas.',
       [
         { text: 'Cancelar', style: 'cancel' },
         {
@@ -67,6 +76,7 @@ export default function ProfileScreen() {
               setAge('');
               setWeight('');
               setHeight('');
+              setSex(undefined);
               setError('');
             } catch {
               setError('Falha ao apagar os dados neste aparelho.');
@@ -115,12 +125,25 @@ export default function ProfileScreen() {
           <Stat label="Peso" unit="kg" keyboardType="decimal-pad" value={weight} onChangeText={setWeight} maxLength={6} />
           <Stat label="Altura" unit="cm" keyboardType="decimal-pad" value={height} onChangeText={setHeight} maxLength={6} />
         </View>
+        <View style={local.sex}>
+          <Kicker>Sexo · opcional</Kicker>
+          {/* Tocar de novo na opção marcada desmarca: o campo é opcional. */}
+          <Segmented
+            label="Sexo"
+            options={SEXES}
+            value={sex ?? null}
+            onChange={(value) => setSex(value === sex ? undefined : value)}
+            color={Neon.cyan}
+            hint="Toque de novo para não informar"
+          />
+        </View>
         <Text style={local.note}>
           Seu perfil fica neste celular. Ao usar a IA, a DeepSeek recebe sua idade e o resumo dos
           treinos, com as frequências de repouso e máxima estimadas. Durante o treino guiado, a IA
-          recebe BPM, velocidade, inclinação e cadência recentes para rever a carga. Peso e altura
-          não vão para a IA. Com uma cinta XOSS X2 Pro, peso, altura, idade e FC máxima são
-          gravados na cinta. A prontidão do dia (HRV) fica só no celular.
+          recebe BPM, velocidade, inclinação e cadência recentes para rever a carga. Peso, altura e
+          sexo não vão para a IA; o sexo serve só para a nota de condição aeróbica, em Minha
+          evolução. Com uma cinta XOSS X2 Pro, peso, altura, idade e FC máxima são gravados na
+          cinta. A prontidão do dia (HRV) fica só no celular.
         </Text>
       </Card>
       {hr && (
@@ -222,7 +245,7 @@ export default function ProfileScreen() {
               icon="trash-2"
               color={Neon.red}
               title="Apagar perfil e treinos"
-              sub="Histórico, prontidão, plano do dia e diário da IA. A chave continua salva."
+              sub="Histórico, peso, prontidão, plano do dia e diário da IA. A chave continua salva."
               onPress={erase}
             />
           </>
@@ -288,6 +311,7 @@ const local = StyleSheet.create({
   rateValue: { ...NumeralType, fontSize: 44, lineHeight: 46 },
   rateNote: { fontSize: 12, lineHeight: 16, color: Colors.dark.textSecondary },
   rule: { width: 1, backgroundColor: Colors.dark.border },
+  sex: { gap: 8 },
   zones: { flexDirection: 'row', gap: 2 },
   zone: { flex: 1, alignItems: 'center', gap: 3 },
   zoneBar: { alignSelf: 'stretch', height: 10, borderRadius: 3 },

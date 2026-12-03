@@ -37,6 +37,7 @@ import {
   type Belt,
   type CadenceTrend,
 } from './gait';
+import { seedWeights, weightEntry, withWeight, type WeightEntry } from './evolution';
 import { advanceGuidance, type Cue, type Guidance } from './guidance';
 import {
   betweenBlocks,
@@ -103,9 +104,12 @@ import {
   pruneTracks,
   readProfile,
   readReadiness,
+  readWeights,
   readWorkouts,
   saveProfile,
+  saveProfileWeighed,
   saveReadiness,
+  saveWeights,
   saveWorkout,
 } from './storage';
 import { fillTrackFromFit, readTrack, TRACK_FLAGS, TrackRecorder, trackGaps } from './track';
@@ -344,6 +348,8 @@ export class WorkoutSession {
     readinessIssue: null as { day: string; reason: 'instavel' | 'sem-rr' } | null,
     /** As medidas de prontidão dos últimos dias, da mais nova à mais antiga. */
     readiness: loadReadiness(),
+    /** O registro de peso, uma pesagem por dia, do dia mais antigo ao mais novo. */
+    weights: [] as WeightEntry[],
     guidance: null as Guidance | null,
     minimizedCue: null as string | null,
     active: null as Workout | null,
@@ -370,6 +376,7 @@ export class WorkoutSession {
       saveWorkout(recovered);
       return recovered;
     });
+    this.state.weights = loadWeights(this.state.history, this.state.profile);
     try {
       pruneTracks();
     } catch {
@@ -574,9 +581,23 @@ export class WorkoutSession {
     this.update({ minimizedCue: key });
   }
 
-  setProfile(profile: Profile) {
-    saveProfile(profile);
-    this.update({ profile });
+  /**
+   * Grava o perfil. É por aqui que passam o Perfil e o "Registrar peso" da
+   * Evolução, e as kcal usam o peso do perfil. O peso vira a pesagem de hoje no
+   * registro de peso quando a pessoa a registrou (`weighed`), quando ele mudou
+   * ou quando ainda não há registro: salvar o Perfil para trocar a idade ou o
+   * sexo não é uma pesagem nova.
+   */
+  setProfile(profile: Profile, weighed = false) {
+    const { profile: before, weights } = this.state;
+    if (weighed || profile.weightKg !== before?.weightKg || !weights.length) {
+      const entry = weightEntry(profile.weightKg, Date.now());
+      saveProfileWeighed(profile, entry);
+      this.update({ profile, weights: withWeight(weights, entry) });
+    } else {
+      saveProfile(profile);
+      this.update({ profile });
+    }
     this.wish();
   }
 
@@ -605,6 +626,7 @@ export class WorkoutSession {
       stillHrv: null,
       readinessIssue: null,
       readiness: [],
+      weights: [],
       guidance: null,
       minimizedCue: null,
       active: null,
@@ -1707,7 +1729,9 @@ export class WorkoutSession {
       guidance: null,
       minimizedCue: null,
       // O gasto estimado fica no painel até o próximo treino começar.
-      coach: kcal ? 'Treino encerrado · cerca de ' + kcal + ' kcal' : '',
+      coach: kcal?.total
+        ? 'Treino encerrado · cerca de ' + kcal.total + ' kcal, ' + kcal.active + ' acima do repouso'
+        : '',
       tip: '',
       gait: null,
       nextBlock: null,
@@ -1752,6 +1776,24 @@ export class WorkoutSession {
     } finally {
       this.update({ assessing: this.state.assessing.filter((id) => id !== w.id) });
     }
+  }
+}
+
+/**
+ * O registro de peso gravado; vazio, ele nasce do peso guardado nos treinos e
+ * do peso do perfil (veja `seedWeights`). Uma falha do banco deixa o registro
+ * vazio nesta abertura em vez de impedir o app de abrir: o gráfico do peso é
+ * só leitura.
+ */
+function loadWeights(history: Workout[], profile: Profile | null): WeightEntry[] {
+  try {
+    const saved = readWeights();
+    if (saved.length) return saved;
+    const seed = seedWeights(history, profile, Date.now());
+    saveWeights(seed);
+    return seed;
+  } catch {
+    return [];
   }
 }
 

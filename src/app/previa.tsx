@@ -5,8 +5,8 @@ import { DashboardScreen } from '@/screens/dashboard-screen';
 import { PreviewTreadmill } from '@/treadmill/preview-store';
 import { TreadmillProvider, useTreadmill, useTreadmillActions } from '@/treadmill/treadmill-context';
 import { useWorkout, useWorkoutSession, WorkoutPreviewProvider } from '@/workouts/context';
-import { metabolicCost, type Profile } from '@/workouts/model';
-import { energyKcal, heartProfile } from '@/workouts/physiology';
+import { type Profile } from '@/workouts/model';
+import { energyKcal, heartProfile, kcalPerHour } from '@/workouts/physiology';
 import { PREVIEW_SECONDS, previewWorkout } from '@/workouts/preview';
 
 /**
@@ -46,11 +46,8 @@ function Panel({ profile }: { profile: Profile }) {
           heartRateSource: 'strap',
           elapsedTimeS: PREVIEW_SECONDS,
           distanceM: active.totals.distanceM,
-          totalEnergyKcal: energyKcal(active),
-          // 1 MET é 1 kcal por quilo por hora.
-          energyPerHourKcal: Math.round(
-            metabolicCost(last.speedKmh ?? 0, last.inclinationPercent ?? 0) * profile.weightKg,
-          ),
+          totalEnergyKcal: energyKcal(active)?.total ?? null,
+          energyPerHourKcal: kcalPerHour(profile, last.speedKmh ?? 0, last.inclinationPercent ?? 0),
           updatedAt: now,
         },
         samples,

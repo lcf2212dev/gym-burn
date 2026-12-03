@@ -1,10 +1,10 @@
 import {
-  energyCost,
   HILL_TOP_PERCENT,
   inRange,
   MAX_SPEED_KMH,
   median,
   metabolicCost,
+  netWatts,
   RUN_FROM_KMH,
   validBpm,
   WALK_TOP_KMH,
@@ -300,18 +300,42 @@ export function bpmPerMet(bpm: number, cost: number, rest: number | null) {
   return inRange(slope, 8, 25) ? slope : DEFAULT_BPM_PER_MET;
 }
 
-/**
- * kcal por minuto a 1 MET, por kg de peso: 3,5 ml de oxigênio por kg por
- * minuto, a 5 kcal por litro.
- */
-const KCAL_PER_MET_MINUTE_KG = 0.0175;
+const JOULES_PER_KCAL = 4184;
+const DAY_SECONDS = 86400;
 
 /**
- * Estimativa das kcal gastas na sessão: o custo metabólico da carga medida a
- * cada segundo (velocidade e inclinação) vezes o peso do perfil. É a conta do
- * painel da esteira, feita com o peso da pessoa, e inclui o gasto de repouso
- * do período. A frequência cardíaca não entra: com a carga medida, ela não
- * melhora a estimativa. `null` sem tempo em movimento.
+ * Gasto de repouso da pessoa, em W por kg de peso, pela equação de Mifflin-St
+ * Jeor (kcal por dia = 10·peso + 6,25·altura − 5·idade + 5 para homens ou
+ * − 161 para mulheres). Sem o sexo no perfil vale o meio entre os dois, que
+ * erra o repouso em 4% para um lado ou para o outro, menos de 1% das kcal de
+ * um treino.
+ *
+ * O valor de livro, 1 MET = 3,5 ml de oxigênio por kg por minuto (1,22 W/kg),
+ * é o de uma pessoa magra: quanto maior o peso, menor o repouso por kg, e em
+ * pessoas com obesidade o medido fica perto de 2,5 ml/kg/min.
+ */
+export function restWatts(profile: Profile) {
+  const sex = profile.sex === 'M' ? 5 : profile.sex === 'F' ? -161 : -78;
+  const kcalPerDay = 10 * profile.weightKg + 6.25 * profile.heightCm - 5 * profile.age + sex;
+  // O piso só pega um perfil absurdo (o Perfil aceita 10 kg aos 120 anos), em que a equação fica negativa.
+  return Math.max(0, (kcalPerDay * JOULES_PER_KCAL) / DAY_SECONDS / profile.weightKg);
+}
+
+/** kcal por hora numa carga, com o repouso: o ritmo de gasto de quem a mantém. */
+export function kcalPerHour(profile: Profile, kmh: number, inclinePercent: number) {
+  return Math.round(
+    ((restWatts(profile) + netWatts(kmh, inclinePercent)) * profile.weightKg * 3600) / JOULES_PER_KCAL,
+  );
+}
+
+/**
+ * Estimativa das kcal gastas na sessão, com o tempo em que a lona andou:
+ * `active` é o gasto acima do repouso (o que o treino acrescentou ao dia), e
+ * `total` soma a ele o repouso da pessoa nesse tempo (`restWatts`). O gasto
+ * acima do repouso é o da carga medida a cada segundo (`netWatts`, pela
+ * velocidade, a inclinação e o passo) vezes o peso do perfil do dia. A
+ * frequência cardíaca não entra: com a carga medida, ela não melhora a
+ * estimativa. `null` sem tempo em movimento.
  */
 export function energyKcal(w: Workout) {
   const t = w.totals;
@@ -319,12 +343,18 @@ export function energyKcal(w: Workout) {
   // Os registros mais antigos não têm a soma segundo a segundo: a conta sai da
   // carga média de cada etapa, ou da sessão inteira.
   const average = (p: { ms: number; distanceM: number; inclineMs: number; inclineDurationMs: number }) =>
-    energyCost((p.distanceM * 3600) / p.ms, p.inclineDurationMs ? p.inclineMs / p.inclineDurationMs : 0) * p.ms;
+    (netWatts((p.distanceM * 3600) / p.ms, p.inclineDurationMs ? p.inclineMs / p.inclineDurationMs : 0) * p.ms) /
+    1000;
   const logs = (w.log ?? []).filter((l) => l?.ms > 0);
-  const metMs =
-    t.metMs ??
+  const netJoules =
+    t.netJoules ??
     (logs.length ? logs.reduce((n, l) => n + average(l), 0) : average({ ...t, ms: t.movingMs }));
-  return Math.round((metMs / 60000) * KCAL_PER_MET_MINUTE_KG * w.profile.weightKg);
+  const kcal = (joulesPerKg: number) => (joulesPerKg * w.profile.weightKg) / JOULES_PER_KCAL;
+  const active = kcal(netJoules);
+  return {
+    total: Math.round(active + kcal((restWatts(w.profile) * t.movingMs) / 1000)),
+    active: Math.round(active),
+  };
 }
 
 /**

@@ -3,6 +3,7 @@ import {
   MINUS_SIGN,
   decimalsFor,
   formatClock,
+  formatDayMonth,
   formatDecimal,
   formatDuration,
   formatHex32,
@@ -148,5 +149,12 @@ describe('signalLabel', () => {
     expect(signalLabel(2)).toBe('Sinal médio');
     expect(signalLabel(1)).toBe('Sinal fraco');
     expect(signalLabel(0)).toBe('Sinal desconhecido');
+  });
+});
+
+describe('formatDayMonth', () => {
+  it('mostra dia e mês locais com dois dígitos', () => {
+    expect(formatDayMonth(new Date(2026, 0, 5, 23, 59).getTime())).toBe('05/01');
+    expect(formatDayMonth(new Date(2026, 10, 28, 0, 1).getTime())).toBe('28/11');
   });
 });
