@@ -358,7 +358,7 @@ it('com a cinta no peito o treino corre sem pedido de batimentos, mede o repouso
   expect(coach(session)).toBe('Etapa leve · 80 BPM');
   // No bloco de esforço, 10 bpm abaixo do teto. As revisões ainda pegam menos de 90 s na carga.
   await strap(70, 5, 110, 1, count);
-  expect(coach(session)).toBe('Sem IA · 10 bpm abaixo do teto · 110 BPM · menos de 90 s nesta carga');
+  expect(coach(session)).toBe('10 bpm abaixo do teto · 110 BPM · menos de 90 s nesta carga');
   expect(changes(session)).toEqual([]);
   // Na revisão seguinte a carga sobe. Com repouso de 65, são 16 bpm por MET: os 6 bpm que cabem
   // (3 ficam reservados, a carga é nova) valem 0,37 MET.
@@ -381,7 +381,7 @@ it('com a cinta, a trava alivia o bloco de esforço nos primeiros segundos acima
   await strap(120, 4, 80);
   // 119 BPM, a 1 do teto de 120: no alvo.
   await strap(100, 5, 119, 1);
-  expect(coach(session)).toBe('Sem IA · No alvo · 119 BPM');
+  expect(coach(session)).toBe('No alvo · 119 BPM');
   // Dois segundos em 123 ainda não tiram a mediana dos últimos 5 s do teto.
   await strap(2, 5, 123, 1);
   expect(changes(session)).toEqual([]);
@@ -441,7 +441,7 @@ it('nas etapas leves a trava não age, e segundos acima do teto não mudam a med
   await strap(9, 4, 123);
   await strap(60, 4, 119);
   expect(changes(session)).toEqual([]);
-  expect(coach(session)).toBe('Sem IA · Na faixa · 119 BPM');
+  expect(coach(session)).toBe('Na faixa · 119 BPM');
   // 123 de verdade, por mais de meio minuto: aí a regra local alivia, como em qualquer etapa.
   await strap(70, 4, 123);
   expect(coach(session)).toBe('Acima da faixa · 123 BPM · carga reduzida');
@@ -520,11 +520,14 @@ it('a trava cancela a revisão da IA que ainda não voltou', async () => {
   const { session, strap } = setup();
   const pending = pendingReviews();
   session.start(continuous());
-  // No aquecimento, abaixo da faixa, a IA nem é consultada; a revisão do bloco fica esperando.
+  // No aquecimento, abaixo da faixa, a IA nem é consultada. No bloco, 10 bpm abaixo do teto e com a
+  // FC estável, ela é consultada quando a carga pode subir (90 s nos alvos), e a revisão fica esperando.
   await strap(120, 4, 80);
   expect(pending).toHaveLength(0);
-  await strap(41, 5, 110, 1);
+  for (let i = 0; i < 150 && !pending.length; i++) await strap(1, 5, 110, 1);
   const asked = jest.mocked(reviewLoad).mock.calls.length;
+  expect(asked).toBe(1);
+  expect(jest.mocked(reviewLoad).mock.calls[0][0].allowed).toEqual(['manter', 'aumentar']);
   expect(coach(session)).toBe('IA analisando 110 BPM…');
   await strap(3, 5, 125, 1);
   expect(jest.mocked(reviewLoad).mock.calls[asked - 1][1]?.signal?.aborted).toBe(true);
@@ -539,18 +542,19 @@ it('a trava cancela a revisão da IA que ainda não voltou', async () => {
 });
 
 it('a IA revê a carga a cada 30 s: aumenta, mantém e reduz com o motivo dela, dentro dos limites do app', async () => {
-  const { session, walk } = setup();
+  const { session, walk, strap } = setup();
   session.start(continuous());
   await walk(121, 4);
   await walk(100, 5, null, 1);
-  // Com 90 s nos alvos e 10 bpm abaixo do teto, a regra local subiria 6 bpm: é o limite da IA.
+  // Com 90 s nos alvos e 10 bpm abaixo do teto, a regra local subiria 6 bpm: é o limite da IA. Pelo
+  // sensor de mão não há BPM do momento nem projeção, e na faixa, sem passar do teto, reduzir não entra.
   jest
     .mocked(reviewLoad)
     .mockResolvedValueOnce({ decision: 'aumentar', bpm: 20, reason: '10 bpm abaixo do teto, BPM estável' });
   await walk(6, 5, 110, 1);
   expect(jest.mocked(reviewLoad).mock.calls[0][0]).toMatchObject({
     index: 1,
-    allowed: ['manter', 'reduzir', 'aumentar'],
+    allowed: ['manter', 'aumentar'],
     maxRaiseBpm: 6,
     live: null,
     features: { median: 110 },
@@ -561,17 +565,19 @@ it('a IA revê a carga a cada 30 s: aumenta, mantém e reduz com o motivo dela, 
   expect(changes(session)).toEqual([
     expect.objectContaining({ decision: 'aumentar inclinação', bpm: 110, from: [5, 1], to: [5.2, 1.5], by: 'ia' }),
   ]);
-  // Um minuto depois do ajuste, a 4 do teto: a IA mantém.
+  // Com a cinta, na carga nova: a FC sobe de 108 a 115, a 5 do teto, e a projeção do fim do bloco
+  // passa dele. Um minuto depois do ajuste a IA pode reduzir, e mantém.
   jest.mocked(reviewLoad).mockResolvedValueOnce({ decision: 'manter', bpm: 0, reason: 'BPM no alvo' });
-  await walk(60, 5.2, null, 1.5);
-  await walk(6, 5.2, 116, 1.5);
+  await strap(36, 5.2, 108, 1.5);
+  await strap(24, 5.2, 115, 1.5);
   expect(jest.mocked(reviewLoad).mock.calls[1][0]).toMatchObject({ allowed: ['manter', 'reduzir'], maxRaiseBpm: 0 });
   expect(coach(session)).toBe('IA · BPM no alvo');
   expect(changes(session)).toHaveLength(1);
-  // Na pegada seguinte a IA antecipa o teto e reduz. Os 40 bpm pedidos ficam em 15, a 15 bpm por MET.
+  // Na revisão seguinte, com a FC ainda subindo, a IA antecipa o teto e reduz. Os 40 bpm pedidos
+  // ficam em 15, a 15 bpm por MET.
   jest.mocked(reviewLoad).mockResolvedValueOnce({ decision: 'reduzir', bpm: 40, reason: 'vai passar do teto' });
-  await walk(20, 5.2, null, 1.5);
-  await walk(6, 5.2, 118, 1.5);
+  await strap(30, 5.2, 118, 1.5);
+  expect(jest.mocked(reviewLoad).mock.calls[2][0].allowed).toEqual(['manter', 'reduzir']);
   expect(coach(session)).toBe('IA · carga reduzida · vai passar do teto');
   expect(changes(session)).toHaveLength(2);
   const reduced = changes(session)![1];
@@ -627,17 +633,22 @@ it('uma revisão não começa com outra ainda sem resposta, e a de outra etapa �
   const { session, strap } = setup();
   const pending = pendingReviews();
   session.start(continuous());
-  // 110 BPM no aquecimento, dentro da faixa (101 a 120): a IA pode reduzir, e é consultada.
-  await strap(60, 4, 110);
+  // 110 BPM no aquecimento, dentro da faixa (101 a 120): numa etapa leve a IA não é consultada.
+  await strap(45, 4, 110);
+  expect(reviewLoad).not.toHaveBeenCalled();
+  // O BPM do momento passa do teto, com a mediana do minuto ainda na faixa: a IA pode reduzir, e é consultada.
+  for (let i = 0; i < 30 && !pending.length; i++) await strap(1, 4, 122);
   expect(reviewLoad).toHaveBeenCalledTimes(1);
+  expect(jest.mocked(reviewLoad).mock.calls[0][0].allowed).toEqual(['manter', 'reduzir']);
   // 40 s depois a primeira ainda não voltou: nenhuma outra é pedida.
-  await strap(40, 4, 110);
+  await strap(35, 4, 110);
+  await strap(5, 4, 122);
   expect(reviewLoad).toHaveBeenCalledTimes(1);
   // Com a resposta, a revisão seguinte sai na amostra seguinte.
   pending[0]({ decision: 'manter', bpm: 0, reason: 'etapa leve' });
   await flush();
   expect(coach(session)).toBe('IA · etapa leve');
-  await strap(1, 4, 110);
+  await strap(1, 4, 122);
   expect(reviewLoad).toHaveBeenCalledTimes(2);
   // A etapa muda antes da resposta: a chamada é cancelada e a resposta, ignorada.
   await strap(20, 5, 110, 1);
@@ -665,8 +676,10 @@ it('o treino de 24/11: quem não segue o corte não leva outro por cima, e a car
     plan.stages = plan.stages.map((s) => (s.measure ? s : { ...s, speed: 5.2, incline: 2.5 }));
     t.session.start(plan);
     await t.strap(120, 4, 80);
-    // A pessoa fica no alvo (117 a 120 BPM) e ignora os cortes.
-    for (let i = 0; i < 120 && !changes(t.session)!.length; i++) await t.strap(1, 5.2, 118, 2.5);
+    // A FC sobe do aquecimento até o alvo (117 a 120 BPM), e a projeção do fim do bloco passa do teto:
+    // a IA corta. A pessoa fica no alvo e ignora os cortes.
+    for (let i = 0; i < 120 && !changes(t.session)!.length; i++)
+      await t.strap(1, 5.2, Math.min(118, 100 + Math.floor(i / 2)), 2.5);
     const [cut] = changes(t.session)!;
     expect(cut).toMatchObject({ stage: 1, by: 'ia', from: [5.2, 2.5] });
     const first = cut.to!;
@@ -681,7 +694,9 @@ it('o treino de 24/11: quem não segue o corte não leva outro por cima, e a car
       adopted ||= !!changes(t.session)!.find((c) => c.by === 'pessoa');
     };
     const asked = jest.mocked(reviewLoad).mock.calls.length;
-    await t.strap(110, 5.2, 118, incline, watch);
+    // O BPM oscila: cai a 112 por 20 s e volta a 118. A volta conta como subida, a carga medida mudou há
+    // menos de 4 minutos, e a projeção passa do teto: a IA pede outro corte.
+    await t.strap(110, 5.2, (s) => (s >= 50 && s < 70 ? 112 : 118), incline, watch);
     expect(jest.mocked(reviewLoad).mock.calls.length).toBeGreaterThan(asked);
     expect(changes(t.session)).toHaveLength(1);
     expect(coach(t.session)).toBe('IA · ajuste a esteira aos alvos · vai passar do teto');
@@ -702,9 +717,12 @@ it('o treino de 24/11: quem não segue o corte não leva outro por cima, e a car
   };
   await run(2.5);
   const t = await run(5);
-  // Nos alvos de novo, as regras voltam a valer: a revisão seguinte já vê a esteira nos alvos, e o
-  // tempo na carga conta desde que a pessoa chegou a ela.
-  await t.strap(40, 5.2, 118, 5);
+  // Nos alvos de novo, as regras voltam a valer: a revisão seguinte que consulta a IA (o BPM oscila
+  // outra vez, e a volta dele projeta o fim acima do teto) já vê a esteira nos alvos, e o tempo na
+  // carga conta desde que a pessoa chegou a ela.
+  const asked = jest.mocked(reviewLoad).mock.calls.length;
+  await t.strap(60, 5.2, (s) => (s >= 20 && s < 40 ? 112 : 118), 5);
+  expect(jest.mocked(reviewLoad).mock.calls.length).toBeGreaterThan(asked);
   const last = jest.mocked(reviewLoad).mock.calls.at(-1)![0];
   expect(last.load).toMatchObject({ reached: true, stage: { speed: 5.2, incline: 5 } });
   expect(last.load.secondsAtLoad).toBeGreaterThanOrEqual(120);
@@ -856,17 +874,20 @@ it('a resposta da IA que chega depois de a pessoa mexer na esteira não é aplic
   const pending = pendingReviews();
   session.start(long());
   await strap(120, 4, 80);
-  // O aquecimento, abaixo da faixa, não tem consulta: a primeira é a do bloco.
-  for (let i = 0; i < 60 && pending.length < 1; i++) await strap(1, 5, 118, 1);
+  // O aquecimento, abaixo da faixa, não tem consulta: a primeira é a do bloco. A FC sobe 1 bpm a cada
+  // 3 s, até 118, e a projeção do fim do bloco passa do teto.
+  let second = 0;
+  const climb = () => Math.min(118, 100 + Math.floor(second++ / 3));
+  for (let i = 0; i < 60 && pending.length < 1; i++) await strap(1, 5, climb(), 1);
   expect(pending).toHaveLength(1);
   // Em 20 s, ainda dentro dos 28 s da revisão, a pessoa baixa a rampa por conta própria.
-  await strap(20, 5, 118, 0);
+  await strap(20, 5, climb, 0);
   pending[0]({ decision: 'reduzir', bpm: 10, reason: 'vai passar do teto' });
   await flush();
   expect(changes(session)).toEqual([]);
   expect(coach(session)).toBe('A esteira mudou durante a análise · a próxima revisão decide');
-  // Na mesma carga do pedido, a resposta vale.
-  await strap(15, 5, 118, 0);
+  // Na mesma carga do pedido, com a FC ainda subindo, a resposta vale.
+  await strap(15, 5, climb, 0);
   expect(pending).toHaveLength(2);
   pending[1]({ decision: 'reduzir', bpm: 5, reason: 'vai passar do teto' });
   await flush();
@@ -885,8 +906,9 @@ it('num tiro curto a carga não sobe no meio, nem pela regra local nem pela IA',
   // A IA também não pode aumentar, nem reduzir com o BPM abaixo da faixa: sem nada a decidir, ela nem
   // é consultada no tiro.
   expect(jest.mocked(reviewLoad).mock.calls.filter(([input]) => input.index === 1)).toEqual([]);
-  // Com o BPM na faixa ela é consultada, e a lista do que pode decidir não traz o aumento.
-  await strap(40, 5, 105, 1);
+  // Com o BPM na faixa e subindo depressa, a projeção do fim do tiro passa do teto: ela é consultada, e
+  // a lista do que pode decidir não traz o aumento.
+  await strap(40, 5, 112, 1);
   const calls = jest.mocked(reviewLoad).mock.calls;
   expect(calls[calls.length - 1][0]).toMatchObject({
     load: { short: true, secondsAtLoad: expect.any(Number) },
@@ -996,7 +1018,8 @@ it('uma redução antecipada da IA, com o BPM ainda no teto, não segura a trava
   );
   session.start(continuous());
   await strap(120, 4, 80);
-  for (let i = 0; i < 120 && !changes(session)!.length; i++) await strap(1, 5, 118, 1);
+  // A FC sobe até 118, a 2 do teto, e a projeção do fim do bloco passa dele: a IA antecipa e reduz.
+  for (let i = 0; i < 120 && !changes(session)!.length; i++) await strap(1, 5, Math.min(118, 100 + Math.floor(i / 2)), 1);
   const [early] = changes(session)!;
   expect(early).toMatchObject({ stage: 1, bpm: 118, from: [5, 1], by: 'ia' });
   const [speed, incline] = early.to!;
@@ -1128,15 +1151,15 @@ it('fora da lona: liga com 10 s de cadência em zero, segura só os aumentos e t
   expect(session.snapshot().gait).toMatchObject({ cadenceSpm: 0, offBelt: false });
   await strap(21, 5, 100, 1, () => {}, steps(0));
   expect(session.snapshot().gait).toMatchObject({ offBelt: true, cadenceSpm: 0, strideM: null });
-  // Volta à lona. Num bloco longo a carga já subiria aqui (veja o teste da cinta), mas o minuto de
-  // leituras ainda tem o BPM de quem estava parado: nem a regra local nem a IA podem subir.
-  await strap(60, 5, 110, 1, () => {}, steps(130));
+  // Volta à lona, e a FC sobe de volta dos 100. Num bloco longo a carga já subiria aqui (veja o teste
+  // da cinta), mas o minuto de leituras ainda tem o BPM de quem estava parado: nem a regra local nem a
+  // IA podem subir. A subida projeta o fim acima do teto, e a IA ainda pode reduzir.
+  await strap(60, 5, (s) => Math.min(116, 100 + Math.floor(s / 2)), 1, () => {}, steps(130));
   expect(session.snapshot().gait).toMatchObject({ offBelt: false, cadenceSpm: 130, strideM: 0.64 });
   expect(changes(session)).toEqual([]);
   expect(coach(session)).toMatch(/· fora da lona: a carga não sobe$/);
   // As revisões com 90 s ou mais na carga, em que o aumento já seria possível, saíram todas sem ele.
   const calls = jest.mocked(reviewLoad).mock.calls.filter(([input]) => input.index === 1 && input.load.secondsAtLoad >= 90);
-  // (com o BPM de quem estava parado, abaixo da faixa, a IA nem é consultada).
   expect(calls.length).toBeGreaterThanOrEqual(1);
   expect(calls.every(([input]) => input.load.offBelt && input.maxRaiseBpm === 0 && !input.allowed.includes('aumentar'))).toBe(true);
   // Um minuto depois de voltar, a carga sobe como sempre.
@@ -1542,7 +1565,7 @@ it('sem velocidade e inclinação recentes não há ajuste, mas o painel continu
   freezeIncline();
   await walk(100, 5, null, 1);
   await walk(6, 5, 110, 1);
-  expect(coach(session)).toBe('Sem IA · 10 bpm abaixo do teto · 110 BPM · ajuste a esteira aos alvos');
+  expect(coach(session)).toBe('10 bpm abaixo do teto · 110 BPM · ajuste a esteira aos alvos');
   expect(changes(session)).toEqual([]);
 });
 
@@ -1631,7 +1654,7 @@ it('dentro da faixa e longe do teto o app sobe a carga; junto do teto mantém', 
   // Com os alvos atingidos há menos de 90 s o BPM ainda é o da carga anterior.
   await walk(60, 5, null, 1);
   await walk(6, 5, 110, 1);
-  expect(coach(session)).toBe('Sem IA · 10 bpm abaixo do teto · 110 BPM · menos de 90 s nesta carga');
+  expect(coach(session)).toBe('10 bpm abaixo do teto · 110 BPM · menos de 90 s nesta carga');
   expect(changes(session)).toEqual([]);
   // Com 2 minutos na carga, 3 dos 10 bpm ficam reservados e 1 é a folga até o teto: os 6 que
   // sobram, a 15 bpm por MET, valem 0,4 MET. Cabem 0,2 km/h e meio ponto de rampa.
@@ -1646,7 +1669,7 @@ it('dentro da faixa e longe do teto o app sobe a carga; junto do teto mantém', 
   // Na carga nova, a 2 bpm do teto: o alvo foi atingido e nada muda.
   await walk(125, 5.2, null, 1.5);
   await walk(6, 5.2, 118, 1.5);
-  expect(coach(session)).toBe('Sem IA · No alvo · 118 BPM');
+  expect(coach(session)).toBe('No alvo · 118 BPM');
   expect(session.snapshot().active?.plan?.stages[1]).toMatchObject({ speed: 5.2, incline: 1.5 });
   expect(changes(session)).toHaveLength(1);
 });
@@ -1676,7 +1699,7 @@ it('o ajuste fino sobe pela velocidade até 5,2 km/h e não dá o degrau que pas
   // Carga nova há 2 minutos, a 5 bpm do teto: a FC ainda sobe sozinha, e o app espera.
   await walk(125, 5.2, null, 1.5);
   await walk(6, 5.2, 115, 1.5);
-  expect(coach(session)).toBe('Sem IA · 5 bpm abaixo do teto · 115 BPM · BPM ainda se ajustando à carga');
+  expect(coach(session)).toBe('5 bpm abaixo do teto · 115 BPM · BPM ainda se ajustando à carga');
   expect(changes(session)).toHaveLength(2);
 });
 
@@ -1687,7 +1710,7 @@ it('nos 2 últimos minutos do último bloco a carga não sobe mais', async () =>
   // O bloco de 6 min vai de 2:00 a 8:00: aos 6:10 faltam menos de 2 minutos.
   await walk(245, 5, null, 1);
   await walk(6, 5, 110, 1);
-  expect(coach(session)).toBe('Sem IA · 10 bpm abaixo do teto · 110 BPM · fim do bloco');
+  expect(coach(session)).toBe('10 bpm abaixo do teto · 110 BPM · fim do bloco');
   expect(changes(session)).toEqual([]);
 });
 
@@ -1699,13 +1722,13 @@ it('não mexe na carga onde não há o que ajustar: etapa leve abaixo da faixa e
   expect(coach(session)).toBe('Etapa leve · 90 BPM');
   await walk(25, 4);
   await walk(8, 4, 112);
-  expect(coach(session)).toBe('Sem IA · Na faixa · 112 BPM');
+  expect(coach(session)).toBe('Na faixa · 112 BPM');
   // No bloco de esforço, exatamente no teto da faixa (120 BPM) não há o que decidir.
   await walk(80, 4);
   await walk(100, 5, null, 1);
   await walk(8, 5, 120, 1);
   expect(session.snapshot().guidance?.index).toBe(1);
-  expect(coach(session)).toBe('Sem IA · No teto da faixa · 120 BPM');
+  expect(coach(session)).toBe('No teto da faixa · 120 BPM');
   expect(changes(session)).toEqual([]);
 });
 
@@ -1719,10 +1742,76 @@ it('em dia de recuperação a faixa é teto: abaixo dela a carga não sobe', asy
   expect(coach(session)).toBe('Abaixo do teto · 85 BPM');
   await walk(30, 5, null, 1);
   await walk(8, 5, 100, 1);
-  expect(coach(session)).toBe('Sem IA · Na faixa · 100 BPM');
+  expect(coach(session)).toBe('Na faixa · 100 BPM');
   expect(changes(session)).toEqual([]);
-  // Nem a IA pode aumentar; abaixo da faixa, nem reduzir, e ela não é consultada.
-  expect(jest.mocked(reviewLoad).mock.calls.map(([input]) => input.allowed)).toEqual([['manter', 'reduzir']]);
+  // Nem a IA pode aumentar; abaixo do teto, sem a cinta para projetar o fim, nem reduzir: ela não é consultada.
+  expect(reviewLoad).not.toHaveBeenCalled();
+});
+
+it('em dia de recuperação, com a cinta e o BPM na faixa, a IA não é consultada', async () => {
+  const { session, strap } = setup();
+  // Faixa de 50–60% da FC máxima: 92 a 110 BPM aos 36 anos. A carga nunca sobe, e com o BPM na
+  // faixa, estável, não há o que reduzir.
+  session.start({ ...continuous(), objective: 'Recuperação', zone: [50, 60] });
+  await strap(120, 4, 80);
+  await strap(200, 5, 100, 1);
+  expect(session.snapshot().guidance?.index).toBe(1);
+  expect(reviewLoad).not.toHaveBeenCalled();
+  expect(coach(session)).toBe('Na faixa · 100 BPM');
+  expect(changes(session)).toEqual([]);
+});
+
+it('em dia de recuperação a carga que a pessoa mantém acima do alvo vira o alvo, e o app não sobe nada', async () => {
+  const { session, strap } = setup();
+  // Como em 02/12: o plano pede 3 km/h, e a pessoa anda a 4,5 km/h com 102 BPM, dentro da faixa de 92 a 110.
+  const plan: Plan = { ...long(), objective: 'Recuperação', zone: [50, 60] };
+  plan.stages[1] = { ...plan.stages[1], speed: 3, incline: 0 };
+  session.start(plan);
+  await strap(120, 4, 80);
+  for (let i = 0; i < 150 && !changes(session)!.length; i++) await strap(1, 4.5, 102, 0);
+  const [adoption] = changes(session)!;
+  expect(adoption).toMatchObject({ stage: 1, decision: 'adotar carga', bpm: 102, from: [3, 0], to: [4.5, 0], by: 'pessoa' });
+  // 120 s seguidos na carga, contados do começo do bloco (as 2 primeiras amostras ainda não têm o BPM do momento).
+  expect(adoption.second - 120).toBeGreaterThanOrEqual(120);
+  expect(adoption.second - 120).toBeLessThanOrEqual(123);
+  expect(session.snapshot().active?.plan?.stages[1]).toMatchObject({ speed: 4.5, incline: 0 });
+  expect(session.snapshot().guidance).toMatchObject({ speedReached: true, inclineReached: true });
+  expect(coach(session)).toBe('Alvo ajustado à esteira · 4,5 km/h e 0% · 102 BPM');
+  // Nos alvos novos, 8 bpm abaixo do teto e com mais de 4 minutos na carga: num dia de esforço a carga
+  // subiria. Na recuperação a faixa é teto, e nada muda.
+  await strap(300, 4.5, 102, 0);
+  expect(changes(session)).toHaveLength(1);
+  expect(session.snapshot().active?.plan?.stages[1]).toMatchObject({ speed: 4.5, incline: 0 });
+  expect(reviewLoad).not.toHaveBeenCalled();
+  expect(coach(session)).toBe('Na faixa · 102 BPM');
+});
+
+it('na mesma carga há 4 minutos ou mais, uma subida em 30 s é oscilação: a projeção não pede corte, e a IA não é consultada', async () => {
+  // 117 BPM, a 3 do teto de 120: a carga não sobe. Depois de `settle` segundos no bloco, a FC sobe a
+  // 120 em poucos segundos: 3 bpm em 30 s, que pela subida que perde força levariam o fim a 125.
+  const climb = async (settle: number) => {
+    const t = setup();
+    t.session.start(long());
+    await t.strap(120, 4, 80);
+    await t.strap(settle, 5, 117, 1);
+    await t.strap(30, 5, 120, 1);
+    expect(changes(t.session)).toEqual([]);
+    return jest.mocked(reviewLoad).mock.calls.filter(([input]) => input.index === 1);
+  };
+  // As revisões saem a cada 30 s; nos dois casos a subida cai 20 s antes de uma delas.
+  // Há 290 s na carga do bloco: a FC já respondeu a ela, a projeção fica nos 120, e só "manter" é aceito.
+  expect(await climb(290)).toEqual([]);
+  jest.clearAllMocks();
+  // A mesma subida 110 s depois da troca de carga (do aquecimento para o bloco): a FC ainda vai a
+  // caminho do patamar, a projeção passa do teto, e a IA pode reduzir.
+  const calls = await climb(110);
+  expect(calls).toHaveLength(1);
+  const [[input]] = calls;
+  expect(input).toMatchObject({ allowed: ['manter', 'reduzir'], maxRaiseBpm: 0, live: { bpm: 120, rise: 3 } });
+  // O tempo na mesma carga medida conta da primeira amostra do bloco.
+  expect(input.steadySeconds).toBe((input.now - (T0 + 121_000)) / 1000);
+  expect(input.steadySeconds).toBeGreaterThan(110);
+  expect(input.steadySeconds).toBeLessThan(240);
 });
 
 it('depois de um alívio, 1 bpm acima do teto espera 3 minutos antes de aliviar de novo', async () => {

@@ -2,6 +2,7 @@ import type { TreadmillSample } from '@/treadmill/types';
 import {
   betweenBlocks,
   blockEnd,
+  carryAhead,
   carryBpm,
   COOLDOWN_MIN_SECONDS,
   nextBlockLoad,
@@ -451,26 +452,52 @@ describe('VO₂máx de tiros curtos: 8 × 2 min com 1 min leve', () => {
   });
 
   it('sem par medido, o acúmulo esperado com a pausa curta é de 5 bpm por tiro', () => {
-    const first = decide({ plan: short(), index: 2, ends: [end(1, 6.0, 148)] })!;
-    expect(first).toMatchObject({ carryBpm: 5, predictedBpm: 153, verdict: 'manter', stages: [] });
+    const first = decide({ plan: short(), index: 2, ends: [end(1, 6.0, 152)] })!;
+    expect(first).toMatchObject({ carryBpm: 5, predictedBpm: 157, verdict: 'manter', stages: [] });
     // Com 3 min de pausa o padrão continua 2.
-    expect(decide({ plan: vo2(6.0), index: 2, ends: [end(1, 6.0, 148)] })!.carryBpm).toBe(2);
+    expect(decide({ plan: vo2(6.0), index: 2, ends: [end(1, 6.0, 152)] })!.carryBpm).toBe(2);
   });
 
-  it('a série chega à faixa sem aumento no começo e recebe o corte quando a previsão passa do teto', () => {
+  it('com a pausa curta o acúmulo perde força de tiro em tiro; com a longa vale a reta', () => {
+    // Um tiro só pela frente: o próprio acúmulo, nas duas contas.
+    expect(carryAhead(5, 1, true)).toBeCloseTo(5);
+    expect(carryAhead(5, 1, false)).toBe(5);
+    // Sete tiros: 5 + 3,5 + 2,45 + …, uns 15 bpm, contra 35 pela reta.
+    expect(carryAhead(5, 7, true)).toBeCloseTo(15.3, 1);
+    expect(carryAhead(5, 7, false)).toBe(35);
+    // Por mais longa que seja a série, a soma não passa de 3,3 vezes o primeiro acúmulo.
+    expect(carryAhead(5, 40, true)).toBeLessThan(16.7);
+  });
+
+  it('o VO₂máx de 01/12: o 1º tiro termina 32 bpm abaixo do teto e o 2º já sobe, só ele, até 1 MET', () => {
+    // Andando a 5,2 km/h com 8% de rampa, faixa de 166 a 175 e repouso de 61.
+    const plan = sessionPlan(sessions.vo2, 5.2, 8);
+    const walking = { low: 166, high: 175 };
+    const first = decide({ plan, index: 2, zone: walking, rest: 61, ends: [end(1, 5.2, 143, 8)] })!;
+    // Pela reta o último tiro terminaria em 143 + 5 × 7 = 178, acima do teto, e a carga ficava nos 8%
+    // (em 01/12 só subiu no 4º tiro). Com o acúmulo perdendo força, 143 + 15 = 158: cabe 1 MET, 10%.
+    expect(first).toMatchObject({ predictedBpm: 148, verdict: 'aumentar', stages: [3] });
+    expect([first.to.speed, first.to.incline]).toEqual([5.2, 10]);
+    // Perto do teto a conta segura: 160 + 15 = 175 já não fica 3 abaixo dele.
+    const near = decide({ plan, index: 2, zone: walking, rest: 61, ends: [end(1, 5.2, 160, 8)] })!;
+    expect(near).toMatchObject({ verdict: 'manter', stages: [] });
+  });
+
+  it('a série que já vem perto do teto não sobe e recebe o corte quando a previsão passa dele', () => {
     // Fins subindo de tiro em tiro, como numa série com pausa curta.
     let plan = short();
     const ends: BlockEnd[] = [];
     const verdicts: string[] = [];
-    [148, 156, 162, 166].forEach((bpm, k) => {
+    [154, 160, 164, 167].forEach((bpm, k) => {
       const block = 1 + 2 * k;
       ends.push(end(block, plan.stages[block].speed, bpm, plan.stages[block].incline));
       const d = decide({ plan, index: block + 1, ends })!;
       verdicts.push(d.verdict);
       plan = { ...plan, stages: plan.stages.map((s, i) => (d.stages.includes(i) ? d.to : s)) };
     });
-    // Nos três primeiros o fim do último tiro, pela reta, já estaria no teto: a carga não sobe.
-    // No 4º, 166 + 5 de acúmulo passa de 169: os tiros seguintes descem ao piso da corrida.
+    // Nos três primeiros o fim do último tiro já estaria a menos de 3 bpm do teto, mesmo com o
+    // acúmulo perdendo força (154 + 15 = 169): a carga não sobe.
+    // No 4º, 167 + 3,5 de acúmulo passa de 169: os tiros seguintes descem ao piso da corrida.
     expect(verdicts).toEqual(['manter', 'manter', 'manter', 'reduzir']);
     expect(plan.stages.filter((s) => !s.measure).map((s) => [s.speed, s.incline])).toEqual([
       [6, 1], [6, 1], [6, 1], [6, 1], [6, 0], [6, 0], [6, 0], [6, 0],

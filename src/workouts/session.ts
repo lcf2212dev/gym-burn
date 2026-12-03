@@ -72,6 +72,7 @@ import {
   type Zone,
 } from './model';
 import {
+  ageMax,
   AIM_SPAN_BPM,
   bpmPerMet,
   dailyTarget,
@@ -81,7 +82,7 @@ import {
   restingBpm,
   type Pulse,
 } from './physiology';
-import type { ReviewDecision, ReviewReply } from './prompts';
+import { projectedEndBpm, type ReviewDecision, type ReviewReply } from './prompts';
 import {
   addStillBeat,
   dayKey,
@@ -275,6 +276,15 @@ export class WorkoutSession {
    * sem passar do teto: `null` fora disso. Veja `holding`.
    */
   private held: { since: number; last: number; speed: number; incline: number } | null = null;
+  /**
+   * A carga medida em que a esteira está, com a lona andando, e desde quando:
+   * a amostra em que ela chegou a essa carga. Uma amostra fora da tolerância
+   * de alvo atingido em relação a ela recomeça a conta (numa rampa que sobe
+   * devagar, a cada meio ponto), e a lona parada a zera. Não recomeça na troca
+   * de etapa: a FC responde à carga, e não ao nome da etapa. É dela que a
+   * projeção sabe se a FC ainda está a caminho do patamar (`projectedEndBpm`).
+   */
+  private steady: { since: number; sample: TreadmillSample } | null = null;
   private stageSince = 0;
   /** Desde quando a esteira está nos alvos da etapa. */
   private reachedSince: number | null = null;
@@ -728,6 +738,9 @@ export class WorkoutSession {
     // contar: os 120 s têm de ser seguidos, na lona.
     if (!moving) this.held = null;
     if (!this.state.active && moving && !this.waitForStop && this.state.profile) this.start(null);
+    // Depois de `start`, que zera a revisão: a conta da carga medida começa nesta amostra.
+    if (!moving) this.steady = null;
+    else if (!this.steady || !sameMeasuredLoad(this.steady.sample, sample)) this.steady = { since: sample.at, sample };
     const w = this.state.active;
     if (w) {
       // A trilha anda no relógio, com a lona parada ou andando.
@@ -1273,7 +1286,10 @@ export class WorkoutSession {
    * minutos seguidos, estável e mais pesada que o alvo (veja `adoptedLoad`),
    * sem o BPM do momento nem a mediana do último minuto passarem do teto, é
    * uma carga que ela aguenta: devolve essa carga, com o BPM de agora, para
-   * virar o alvo.
+   * virar o alvo. Vale também no bloco de um dia de recuperação, em que a
+   * faixa é teto e o app nunca sobe a carga: na recuperação de 02/12 o plano
+   * pedia 3 km/h, a pessoa andou a 4,5 km/h os 35 minutos com 102 BPM (faixa
+   * de 92 a 110), e a esteira ficou "fora dos alvos" até o fim.
    * Sem isso, quem não segue um corte fica com a esteira fora dos alvos até o
    * fim da etapa, e a carga não sobe mais (em 24/11, o alvo ficou em 1 km/h
    * com a pessoa no alvo da FC a 5,2 km/h e 4%). Uma leitura acima do teto,
@@ -1293,7 +1309,8 @@ export class WorkoutSession {
     zone: Zone,
   ) {
     const load = this.load(plan, cue, g, sample.at);
-    const eligible = !load.easy && !load.short && !load.offBelt && this.fresh(sample);
+    // `load.easy` vale também para o bloco do dia de recuperação, onde só os aumentos do app não cabem.
+    const eligible = !load.stage.measure && !load.short && !load.offBelt && this.fresh(sample);
     const target = eligible ? adoptedLoad(load.stage, sample) : null;
     const live = target && livePulse(samples, sample.at);
     const features = target && pulseFeatures(pulseWindow(samples, this.stageSince, sample.at), zone);
@@ -1410,12 +1427,15 @@ export class WorkoutSession {
   /**
    * Pede à IA a revisão da carga e aplica a resposta, se ela ainda valer. A IA
    * escolhe entre o que o app aceita agora: manter sempre; reduzir com o BPM do
-   * momento (o `now` do prompt) na faixa ou acima dela; aumentar só quando a
-   * regra local deixaria subir, e até onde ela subiria. Quando só "manter" é
-   * aceito (etapa leve ou bloco com o BPM abaixo da faixa e a carga sem poder
-   * subir) não há o que ela decidir: a chamada não é feita, e o painel mostra
-   * o veredito do app. Em 27/11 foram 59 das 71 consultas do treino, todas de
-   * volta com "manter". Sem resposta (erro, sem
+   * momento (o `now` do prompt) acima do teto ou, num bloco de esforço, com ele
+   * na faixa e a projeção do fim da etapa acima do teto (`projectedEndBpm`);
+   * aumentar só quando a regra local deixaria subir, e até onde ela subiria.
+   * Quando só "manter" é aceito (a carga sem poder subir e nada a reduzir) não
+   * há o que ela decidir: a chamada não é feita, e o painel mostra o veredito
+   * do app. Em 27/11 foram 59 das 71 consultas do treino, todas de volta com
+   * "manter"; na recuperação de 02/12, em que a carga nunca sobe, foram 85
+   * consultas, e as 9 respostas "reduzir" vieram de uma projeção que tomava a
+   * oscilação do BPM por subida. Sem resposta (erro, sem
    * chave, mais de 28 s ou resposta fora do formato, como uma decisão fora das
    * aceitas) vale a regra local, `fix` e `room`, que abaixo da faixa nunca
    * corta a carga.
@@ -1434,10 +1454,15 @@ export class WorkoutSession {
     const live = livePulse(samples, sample.at);
     const seen = live?.bpm ?? features.median;
     const maxRaiseBpm = fix === 'subir' ? correctionBpm(fix, features, zone) : room;
-    // Abaixo da faixa não há o que reduzir: em 24/11 a projeção pela reta pedia
-    // 15 bpm a menos com o BPM 11 abaixo do piso.
+    const steadySeconds = this.steady ? (sample.at - this.steady.since) / 1000 : null;
+    const projected = projectedEndBpm(live, cue.left, w.hr?.max ?? ageMax(w.profile.age), steadySeconds);
+    // Reduzir é antecipar: num bloco de esforço, com o BPM na faixa e a
+    // projeção acima do teto. Abaixo da faixa não há o que reduzir (em 24/11 a
+    // projeção pela reta pedia 15 bpm a menos com o BPM 11 abaixo do piso), e
+    // numa etapa leve o BPM vem caindo do bloco anterior. Acima do teto, sempre.
+    const ahead = !load.stage.measure && seen >= zone.low && projected !== null && projected > zone.high;
     const allowed: ReviewDecision[] = ['manter'];
-    if (seen >= zone.low) allowed.push('reduzir');
+    if (seen > zone.high || ahead) allowed.push('reduzir');
     if (maxRaiseBpm > 0) allowed.push('aumentar');
     // Só "manter": não há decisão a pedir, e o veredito do app diz o porquê.
     if (allowed.length === 1) {
@@ -1466,6 +1491,7 @@ export class WorkoutSession {
           allowed,
           maxRaiseBpm,
           sinceRelief,
+          steadySeconds,
           gait: this.state.gait,
         },
         { signal: abort.signal },
@@ -1604,6 +1630,7 @@ export class WorkoutSession {
     this.overSince = null;
     this.stageReached = false;
     this.held = null;
+    this.steady = null;
     this.lastPulse = -Infinity;
     this.contactStart = 0;
     this.reachedSince = null;

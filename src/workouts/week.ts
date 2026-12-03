@@ -70,7 +70,8 @@ const continuous: Structure = { warmup: 5, reps: 1, work: 35, recovery: 0, coold
  * O VO₂máx tem dois formatos, com os mesmos 16 minutos de esforço:
  * - `vo2`, tiros curtos: 8 × 2 min com 1 min leve. A pausa é curta de
  *   propósito: o coração não chega a baixar, cada tiro começa mais alto que o
- *   anterior e a faixa é atingida da metade da série em diante.
+ *   anterior e a faixa é atingida ao longo da série; o acúmulo perde força de
+ *   tiro em tiro, e a carga do 2º já sobe quando o 1º termina longe do teto.
  * - `vo2Long`, tiros longos: 4 × 4 min com 3 min leves. Cada tiro tem tempo de
  *   levar a FC à faixa sozinho.
  */
